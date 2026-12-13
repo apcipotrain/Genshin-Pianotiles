@@ -506,7 +506,7 @@ export class PianoEngine {
     }
 
     this.previewSongId = song.id;
-    const bps = Math.max(0.5, song.baseBeatsPerSecond);
+    const bps = Math.max(0.5, song.tempoModel?.naturalGridBps ?? song.baseBeatsPerSecond);
 
     // Group tiles at identical beat so double tiles fire in one callback
     let maxDelayMs = 0;

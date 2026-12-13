@@ -11,7 +11,6 @@ import type {
 import type { SkinTheme } from '../theme/skins';
 import { GameEngine } from '../engine/GameEngine';
 import { pianoEngine } from '../audio/pianoEngine';
-import { resolveSongSpeedProfile } from '../songs/speedProfiles';
 import { formatKeyCodeLabel, getSpeedRankLabel } from '../utils/storage';
 import { ResultModal } from './ResultModal';
 
@@ -348,7 +347,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     onSwitchMode?.(nextMode);
   };
 
-  const speedProfile = useMemo(() => resolveSongSpeedProfile(song), [song]);
   const isSpeedTest = mode === 'speed_test';
   const isEndlessTier = hud.tier === 'endless';
   const isCrownTier = hud.tier === 'crowns';
@@ -356,7 +354,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const clampedProgress = Math.max(0, Math.min(1, hud.tierProgress)) * 100;
   const activeTierCount = showCrownIcons ? hud.crowns : hud.stars;
   const isAccelerated = isEndlessTier || isCrownTier || hud.loopCount >= 1 || hud.speedMultiplier > 1.05;
-  const showNormalSpeedPill = hud.phase === 'playing' || hud.tilesPerSecond > 0.05;
+  const showLiveSpeedPill = hud.phase === 'playing' && hud.tilesPerSecond > 0.05;
   const speedGaugePercent = computeSpeedGaugePercent(hud.tilesPerSecond);
   const endlessRound = Math.max(1, hud.loopCount - 3);
 
@@ -421,10 +419,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </span>
               <span className="hud-tier-sub">
                 {isEndlessTier
-                  ? `第 ${endlessRound} 轮 · ${hud.tilesPerSecond.toFixed(2)} 块/秒`
+                  ? `第 ${endlessRound} 轮`
                   : isCrownTier
-                    ? `皇冠 ${hud.crowns}/3 · 三冠 ${speedProfile.threeCrownBps.toFixed(1)} 块/秒`
-                    : `星星 ${hud.stars}/3 · 三星 ${speedProfile.threeStarBps.toFixed(1)} 块/秒`}
+                    ? `♛ ${hud.crowns}/3`
+                    : `★ ${hud.stars}/3`}
               </span>
             </div>
 
@@ -501,13 +499,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 {hud.combo >= 5 && (
                   <span className="hud-pill hud-pill--combo">{hud.combo} 连击</span>
                 )}
-                {showNormalSpeedPill && (
+                {showLiveSpeedPill && (
                   <span
                     className={`hud-pill ${
                       isAccelerated ? 'hud-pill--speed' : 'hud-pill--speed-subtle'
                     }`}
                   >
-                    <Zap size={11} fill="currentColor" />
+                    <Zap size={10} fill="currentColor" />
                     {hud.tilesPerSecond.toFixed(2)} 块/秒
                   </span>
                 )}
@@ -527,7 +525,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         </div>
       </div>
 
-      {/* Ready Phase Guidance & Auto 4-Lane Zone Hints */}
+      {/* Minimalist Ready Phase Prompt & 4-Lane Keycaps */}
       <div
         className={`ready-overlay ${hud.phase !== 'ready' ? 'ready-overlay--hidden' : ''}`}
         aria-hidden={hud.phase !== 'ready'}
@@ -535,24 +533,16 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         <div
           className={`ready-tip-banner ${isSpeedTest ? 'ready-tip-banner--speed' : ''}`}
         >
-          {isSpeedTest
-            ? '点击「开始测速」挑战你的极限手速!'
-            : '点击「开始」琴块即可演奏'}
+          {isSpeedTest ? '点击「开始测速」开始挑战' : '点击「开始」开始演奏'}
         </div>
 
         <div className="lane-key-hints">
           {LANE_INDICES.map((laneIdx) => {
-            const profile =
-              song.rhythmReport.laneProfiles.find((p) => p.lane === laneIdx) ??
-              song.rhythmReport.laneProfiles[laneIdx];
             const keyLabel = formatKeyCodeLabel(keyBindings[laneIdx]);
 
             return (
               <div key={laneIdx} className="lane-keycap-wrap">
                 <span className="lane-keycap">{keyLabel}</span>
-                <span className="lane-zone-label">
-                  {profile?.roleLabel ?? `轨 ${laneIdx + 1}`}
-                </span>
               </div>
             );
           })}

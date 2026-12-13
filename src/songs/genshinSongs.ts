@@ -3,7 +3,7 @@ import type {
   RawMusicEvent,
   SongDefinition,
 } from '../types/game';
-import { generatePianoTilesChart } from './rhythmChartGenerator';
+import { generatePianoTilesChart } from '../algorithms';
 
 const GENSHIN_SOURCE_URL = 'https://www.bilibili.com/video/BV1uHCmBdEhh/';
 

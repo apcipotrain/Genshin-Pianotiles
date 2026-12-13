@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  ExternalLink,
   Music,
-  Play,
   Settings,
+  Trophy,
   Volume2,
   VolumeX,
   Zap,
@@ -12,7 +11,6 @@ import {
 import type {
   GameMode,
   KeyBindings,
-  LaneIndex,
   PlaylistDefinition,
   PlaylistId,
   SongDefinition,
@@ -21,8 +19,7 @@ import type {
 } from '../types/game';
 import type { SkinTheme } from '../theme/skins';
 import { pianoEngine } from '../audio/pianoEngine';
-import { resolveSongSpeedProfile } from '../songs/speedProfiles';
-import { formatKeyCodeLabel, getSpeedRankLabel } from '../utils/storage';
+import { getSpeedRankLabel } from '../utils/storage';
 
 interface SongSelectScreenProps {
   playlists: PlaylistDefinition[];
@@ -39,35 +36,14 @@ interface SongSelectScreenProps {
   onStartSong: (song: SongDefinition, mode: GameMode) => void;
 }
 
-const LANE_INDICES: readonly LaneIndex[] = [0, 1, 2, 3];
+type BottomTab = 'music' | 'challenge';
 
-const PLAYLIST_ICONS: Record<PlaylistId, string> = {
-  'pure-music': '🎹',
-  genshin: '✦',
-};
-
-const PLAYLIST_FEATURED_SONG_IDS: Record<PlaylistId, string> = {
+const DEFAULT_CHALLENGE_SONG_IDS: Record<PlaylistId, string> = {
   'pure-music': 'river-flows-in-you',
   genshin: 'moonlike-smile',
 };
 
-const FLOATING_NOTES: Array<{
-  symbol: string;
-  left: string;
-  size: number;
-  dur: string;
-  delay: string;
-  drift: string;
-}> = [
-  { symbol: '♪', left: '10%', size: 22, dur: '13s', delay: '-2s', drift: '18px' },
-  { symbol: '♫', left: '26%', size: 28, dur: '16s', delay: '-8s', drift: '-22px' },
-  { symbol: '♪', left: '46%', size: 18, dur: '12s', delay: '-5s', drift: '14px' },
-  { symbol: '♫', left: '68%', size: 26, dur: '15s', delay: '-11s', drift: '-16px' },
-  { symbol: '♩', left: '84%', size: 20, dur: '14s', delay: '-3s', drift: '20px' },
-  { symbol: '♪', left: '92%', size: 24, dur: '17s', delay: '-9s', drift: '-14px' },
-];
-
-function StarEmblem({ earned, size = 18 }: { earned: boolean; size?: number }) {
+function StarEmblem({ earned, size = 19 }: { earned: boolean; size?: number }) {
   return (
     <svg
       width={size}
@@ -77,24 +53,14 @@ function StarEmblem({ earned, size = 18 }: { earned: boolean; size?: number }) {
       aria-hidden="true"
     >
       <path
-        d="M12 2.4l2.84 5.75 6.35.92-4.6 4.48 1.09 6.32L12 16.88l-5.68 2.99 1.09-6.32-4.6-4.48 6.35-.92L12 2.4z"
-        fill={earned ? '#FFCA28' : '#D4E1EE'}
-        stroke={earned ? '#E68A00' : '#B6C7D8'}
-        strokeWidth="1.2"
-        strokeLinejoin="round"
+        d="M12 2.4l2.75 5.66 6.25.9-4.52 4.4 1.07 6.22L12 16.64l-5.55 2.94 1.07-6.22-4.52-4.4 6.25-.9L12 2.4z"
+        fill={earned ? '#F7B731' : '#DCE4EE'}
       />
-      {earned && (
-        <path
-          d="M12 4.3l1.95 3.96 4.36.63-3.15 3.07.75 4.34L12 14.25"
-          fill="#FFF3B0"
-          opacity="0.45"
-        />
-      )}
     </svg>
   );
 }
 
-function CrownEmblem({ earned, size = 19 }: { earned: boolean; size?: number }) {
+function CrownEmblem({ earned, size = 20 }: { earned: boolean; size?: number }) {
   return (
     <svg
       width={size}
@@ -105,24 +71,76 @@ function CrownEmblem({ earned, size = 19 }: { earned: boolean; size?: number }) 
     >
       <path
         d="M3.2 18.2L2 8.2l5.2 3.8L12 5.2l4.8 6.8L22 8.2l-1.2 10H3.2z"
-        fill={earned ? '#FFCA28' : '#D4E1EE'}
-        stroke={earned ? '#D97706' : '#B6C7D8'}
-        strokeWidth="1.25"
-        strokeLinejoin="round"
+        fill={earned ? '#F5A623' : '#DCE4EE'}
       />
       <rect
         x="3.6"
-        y="18.2"
+        y="18.6"
         width="16.8"
-        height="2.4"
-        rx="1.2"
-        fill={earned ? '#F59E0B' : '#C3D3E2'}
+        height="2.2"
+        rx="1.1"
+        fill={earned ? '#E59400' : '#CFD9E6'}
       />
-      <circle cx="12" cy="4.4" r="1.4" fill={earned ? '#FFF3B0' : '#C3D3E2'} />
-      <circle cx="2.5" cy="7.6" r="1.15" fill={earned ? '#FFE082' : '#C3D3E2'} />
-      <circle cx="21.5" cy="7.6" r="1.15" fill={earned ? '#FFE082' : '#C3D3E2'} />
+      <circle cx="12" cy="4.4" r="1.4" fill={earned ? '#FFD166' : '#DCE4EE'} />
+      <circle cx="2.5" cy="7.6" r="1.15" fill={earned ? '#FFD166' : '#DCE4EE'} />
+      <circle cx="21.5" cy="7.6" r="1.15" fill={earned ? '#FFD166' : '#DCE4EE'} />
     </svg>
   );
+}
+
+function BadgeWatermark({ isGold }: { isGold: boolean }) {
+  if (isGold) {
+    return (
+      <svg
+        className="song-badge-watermark"
+        width="54"
+        height="54"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M3.2 18.2L2 8.2l5.2 3.8L12 5.2l4.8 6.8L22 8.2l-1.2 10H3.2z"
+          fill="currentColor"
+        />
+        <rect x="3.6" y="18.6" width="16.8" height="2.2" rx="1.1" fill="currentColor" />
+        <circle cx="12" cy="4.4" r="1.4" fill="currentColor" />
+        <circle cx="2.5" cy="7.6" r="1.15" fill="currentColor" />
+        <circle cx="21.5" cy="7.6" r="1.15" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      className="song-badge-watermark"
+      width="52"
+      height="52"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M9 18V5.5l11-2V16"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="6.5" cy="18" r="2.8" fill="currentColor" />
+      <circle cx="17.5" cy="16" r="2.8" fill="currentColor" />
+    </svg>
+  );
+}
+
+function getCardSubtitle(song: SongDefinition): string {
+  if (song.playlistId === 'genshin') {
+    return song.subtitle || song.tag || song.artist;
+  }
+  if (song.subtitle && song.artist && song.subtitle !== song.artist) {
+    return `${song.subtitle} · ${song.artist}`;
+  }
+  return song.subtitle || song.artist;
 }
 
 export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
@@ -132,15 +150,20 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
   songs,
   records,
   speedTestRecord,
-  keyBindings,
   activeSkin,
   muted,
   onToggleMute,
   onOpenSettings,
   onStartSong,
 }) => {
+  const [bottomTab, setBottomTab] = useState<BottomTab>('music');
   const [previewingSongId, setPreviewingSongId] = useState<string | null>(null);
-  const [expandedSongIds, setExpandedSongIds] = useState<Record<string, boolean>>({});
+  const [challengePlaylistId, setChallengePlaylistId] =
+    useState<PlaylistId>(activePlaylistId);
+  const [challengeSongId, setChallengeSongId] = useState<string>(
+    () => DEFAULT_CHALLENGE_SONG_IDS[activePlaylistId]
+  );
+
   const songListRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -149,26 +172,24 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
     };
   }, []);
 
-  const activePlaylist = useMemo(
-    () => playlists.find((p) => p.id === activePlaylistId) ?? playlists[0],
-    [playlists, activePlaylistId]
-  );
-
-  const playlistCounts = useMemo(() => {
-    const counts: Record<PlaylistId, number> = {
-      'pure-music': 0,
-      genshin: 0,
-    };
-    for (const song of songs) {
-      counts[song.playlistId] = (counts[song.playlistId] ?? 0) + 1;
-    }
-    return counts;
-  }, [songs]);
-
   const filteredSongs = useMemo(
     () => songs.filter((song) => song.playlistId === activePlaylistId),
     [songs, activePlaylistId]
   );
+
+  const challengePlaylistSongs = useMemo(
+    () => songs.filter((song) => song.playlistId === challengePlaylistId),
+    [songs, challengePlaylistId]
+  );
+
+  const selectedChallengeSong = useMemo(() => {
+    const direct = challengePlaylistSongs.find((song) => song.id === challengeSongId);
+    if (direct) return direct;
+    const preferred = challengePlaylistSongs.find(
+      (song) => song.id === DEFAULT_CHALLENGE_SONG_IDS[challengePlaylistId]
+    );
+    return preferred ?? challengePlaylistSongs[0] ?? songs[0] ?? null;
+  }, [challengePlaylistSongs, challengeSongId, challengePlaylistId, songs]);
 
   const totals = useMemo(() => {
     let stars = 0;
@@ -183,49 +204,48 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
     return { stars, crowns };
   }, [songs, records]);
 
-  const playlistTotals = useMemo(() => {
-    let stars = 0;
-    let crowns = 0;
-    for (const song of filteredSongs) {
-      const rec = records[song.id];
-      if (rec) {
-        stars += rec.stars;
-        crowns += rec.crowns;
-      }
-    }
-    return {
-      stars,
-      crowns,
-      maxMedals: filteredSongs.length * 3,
-    };
-  }, [filteredSongs, records]);
-
-  const featuredSong = useMemo(() => {
-    const preferredId = PLAYLIST_FEATURED_SONG_IDS[activePlaylistId];
-    return (
-      filteredSongs.find((song) => song.id === preferredId) ??
-      filteredSongs[0] ??
-      songs[0] ??
-      null
-    );
-  }, [filteredSongs, songs, activePlaylistId]);
   const speedRankLabel =
     speedTestRecord.bestTilesPerSecond > 0
       ? getSpeedRankLabel(speedTestRecord.bestTilesPerSecond)
       : null;
 
-  const handleSwitchPlaylist = (playlistId: PlaylistId) => {
-    if (playlistId === activePlaylistId) {
-      return;
+  const stopPreviewIfActive = () => {
+    if (previewingSongId !== null) {
+      pianoEngine.stopPreview();
+      setPreviewingSongId(null);
     }
+  };
+
+  const handleSwitchPlaylist = (playlistId: PlaylistId) => {
+    if (playlistId === activePlaylistId) return;
     pianoEngine.unlock();
-    pianoEngine.stopPreview();
-    setPreviewingSongId(null);
+    stopPreviewIfActive();
     pianoEngine.playUiClick();
     onSelectPlaylist(playlistId);
     if (songListRef.current) {
       songListRef.current.scrollTop = 0;
     }
+  };
+
+  const handleSwitchChallengePlaylist = (playlistId: PlaylistId) => {
+    if (playlistId === challengePlaylistId) return;
+    pianoEngine.unlock();
+    stopPreviewIfActive();
+    pianoEngine.playUiClick();
+    setChallengePlaylistId(playlistId);
+    setChallengeSongId(DEFAULT_CHALLENGE_SONG_IDS[playlistId]);
+  };
+
+  const handleSwitchBottomTab = (tab: BottomTab) => {
+    if (tab === bottomTab) return;
+    pianoEngine.unlock();
+    stopPreviewIfActive();
+    pianoEngine.playUiClick();
+    if (tab === 'challenge') {
+      setChallengePlaylistId(activePlaylistId);
+      setChallengeSongId(DEFAULT_CHALLENGE_SONG_IDS[activePlaylistId]);
+    }
+    setBottomTab(tab);
   };
 
   const handleTogglePreview = (song: SongDefinition) => {
@@ -242,17 +262,9 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
     });
   };
 
-  const handleToggleExpand = (songId: string) => {
-    setExpandedSongIds((prev) => ({
-      ...prev,
-      [songId]: !prev[songId],
-    }));
-  };
-
   const handleLaunchSong = (song: SongDefinition, mode: GameMode) => {
     pianoEngine.unlock();
-    pianoEngine.stopPreview();
-    setPreviewingSongId(null);
+    stopPreviewIfActive();
     pianoEngine.playUiClick();
     onStartSong(song, mode);
   };
@@ -265,460 +277,351 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
 
   const handleMuteClick = () => {
     pianoEngine.unlock();
-    if (!muted && previewingSongId) {
-      pianoEngine.stopPreview();
-      setPreviewingSongId(null);
+    if (!muted) {
+      stopPreviewIfActive();
     }
     onToggleMute();
   };
 
   return (
     <div className="select-screen">
-      {/* Ambient sky clouds & drifting notes */}
+      {/* Ultra-faint ambient pastel light orbs — zero distracting clutter */}
       <div className="select-bg-decor" aria-hidden="true">
-        <div className="select-cloud select-cloud--1" />
-        <div className="select-cloud select-cloud--2" />
-        <div className="select-cloud select-cloud--3" />
-        {FLOATING_NOTES.map((note, idx) => (
-          <span
-            key={idx}
-            className="floating-note"
-            style={
-              {
-                left: note.left,
-                fontSize: `${note.size}px`,
-                '--dur': note.dur,
-                '--delay': note.delay,
-                '--drift': note.drift,
-              } as React.CSSProperties
-            }
-          >
-            {note.symbol}
-          </span>
-        ))}
+        <div className="select-orb select-orb--1" />
+        <div className="select-orb select-orb--2" />
       </div>
 
-      {/* Minimalist Piano Tiles 2 Header */}
-      <header className="select-header">
-        <div className="brand-group">
-          <div className="brand-piano-badge" aria-hidden="true">
-            <span className="brand-key-white" />
-            <span className="brand-key-white" />
-            <span className="brand-key-white" />
-            <span className="brand-key-black brand-key-black--1" />
-            <span className="brand-key-black brand-key-black--2" />
-          </div>
-          <div className="brand-text">
-            <h1 className="brand-title">钢琴块 2</h1>
-            <span className="brand-subtitle">PIANO TILES</span>
-          </div>
-        </div>
-
-        <div className="header-actions">
-          <div className="stats-pill" aria-label={`星星 ${totals.stars}，皇冠 ${totals.crowns}`}>
-            <span className="stats-pill-item">
-              <StarEmblem earned size={15} />
-              <span>{totals.stars}</span>
-            </span>
-            <span className="stats-pill-item">
-              <CrownEmblem earned size={16} />
-              <span>{totals.crowns}</span>
-            </span>
-          </div>
+      {/* Minimalist Piano Tiles 2 Top Area */}
+      <header className="select-top">
+        {/* Row 1: Translucent Top Pill Tabs + Mute Button */}
+        <div className="select-top-row">
+          {bottomTab === 'music' ? (
+            <nav className="top-tabs" role="tablist" aria-label="歌单切换">
+              {playlists.map((playlist) => {
+                const isActive = playlist.id === activePlaylistId;
+                return (
+                  <button
+                    key={playlist.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`top-tab ${isActive ? 'top-tab--active' : ''}`}
+                    onClick={() => handleSwitchPlaylist(playlist.id)}
+                  >
+                    {playlist.name}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <div className="top-tabs" aria-label="当前模式">
+              <span className="top-tab top-tab--active top-tab--static">
+                无尽手速测试
+              </span>
+            </div>
+          )}
 
           <button
             type="button"
-            className="icon-circle-btn"
+            className="top-mute-btn"
             onClick={handleMuteClick}
             aria-label={muted ? '开启声音' : '静音'}
             title={muted ? '开启声音' : '静音'}
           >
             {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
           </button>
+        </div>
 
-          <button
-            type="button"
-            className="icon-circle-btn icon-circle-btn--settings"
-            onClick={handleOpenSettingsClick}
-            aria-label="全局设置"
-            title={`皮肤与键位设置（当前：${activeSkin.name}）`}
-          >
-            <Settings size={17} />
-            <span
-              className="settings-skin-dot"
-              style={{ background: activeSkin.swatchGradient }}
-              aria-hidden="true"
-            />
-          </button>
+        {/* Row 2: Twin Translucent Stat Pills (Crowns & Stars) */}
+        <div
+          className="top-stats-row"
+          aria-label={`总计皇冠 ${totals.crowns}，星星 ${totals.stars}`}
+        >
+          <div className="top-stat-pill">
+            <CrownEmblem earned size={17} />
+            <span>{totals.crowns}</span>
+          </div>
+          <div className="top-stat-pill">
+            <StarEmblem earned size={16} />
+            <span>{totals.stars}</span>
+          </div>
         </div>
       </header>
 
-      {/* Segmented Playlist Switcher */}
-      <nav className="playlist-tabs" role="tablist" aria-label="歌单切换">
-        {playlists.map((playlist) => {
-          const isActive = playlist.id === activePlaylistId;
-          const count = playlistCounts[playlist.id] ?? 0;
+      {/* Middle Scrollable Content */}
+      {bottomTab === 'music' ? (
+        <main
+          ref={songListRef}
+          className="song-list"
+          role="tabpanel"
+          aria-label="曲目列表"
+        >
+          {filteredSongs.map((song, idx) => {
+            const rec = records[song.id];
+            const stars = rec?.stars ?? 0;
+            const crowns = rec?.crowns ?? 0;
+            const hasProgress = stars > 0 || crowns > 0 || (rec?.playCount ?? 0) > 0;
+            const showCrowns = stars >= 3 || crowns > 0;
+            const isPreviewing = previewingSongId === song.id;
+            const levelNum = song.levelNumber ?? idx + 1;
 
-          return (
-            <button
-              key={playlist.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              className={`playlist-tab ${isActive ? 'playlist-tab--active' : ''}`}
-              onClick={() => handleSwitchPlaylist(playlist.id)}
-            >
-              <span className="playlist-tab-icon" aria-hidden="true">
-                {PLAYLIST_ICONS[playlist.id]}
-              </span>
-              <span className="playlist-tab-name">{playlist.name}</span>
-              <span className="playlist-tab-count">{count}</span>
-            </button>
-          );
-        })}
-      </nav>
+            return (
+              <article key={song.id} className="song-card">
+                {/* Left Colored Level Square Badge */}
+                <div
+                  className={`song-badge ${
+                    hasProgress ? 'song-badge--gold' : 'song-badge--pastel'
+                  }`}
+                  aria-label={`第 ${levelNum} 关`}
+                >
+                  <span className="song-badge-num">{levelNum}</span>
+                  <BadgeWatermark isGold={hasProgress} />
+                </div>
 
-      {/* Compact Playlist Summary Strip */}
-      {activePlaylist && (
-        <div className="playlist-banner">
-          <div className="playlist-banner-info">
-            <span className="playlist-banner-sub">{activePlaylist.subtitle}</span>
-            <div className="playlist-banner-progress">
-              <span>本歌单</span>
-              <span className="playlist-progress-item">
-                <StarEmblem earned={playlistTotals.stars > 0} size={12} />
-                <span>
-                  {playlistTotals.stars}/{playlistTotals.maxMedals}
-                </span>
-              </span>
-              <span className="playlist-progress-sep" aria-hidden="true">
-                ·
-              </span>
-              <span className="playlist-progress-item">
-                <CrownEmblem earned={playlistTotals.crowns > 0} size={13} />
-                <span>
-                  {playlistTotals.crowns}/{playlistTotals.maxMedals}
-                </span>
-              </span>
+                {/* Center Title, Subtitle & Clean 3-Emblem Row */}
+                <div className="song-center">
+                  <h2 className="song-title">{song.title}</h2>
+                  <p className="song-subtitle">{getCardSubtitle(song)}</p>
+                  <div
+                    className="song-medals"
+                    aria-label={
+                      showCrowns ? `皇冠 ${crowns} / 3` : `星星 ${stars} / 3`
+                    }
+                  >
+                    {[1, 2, 3].map((slot) =>
+                      showCrowns ? (
+                        <CrownEmblem
+                          key={`crown-${slot}`}
+                          earned={crowns >= slot}
+                          size={20}
+                        />
+                      ) : (
+                        <StarEmblem
+                          key={`star-${slot}`}
+                          earned={stars >= slot}
+                          size={19}
+                        />
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Discreet Preview Ghost + Solid Start Pill */}
+                <div className="song-actions">
+                  <button
+                    type="button"
+                    className={`preview-ghost-btn ${
+                      isPreviewing ? 'preview-ghost-btn--active' : ''
+                    }`}
+                    onClick={() => handleTogglePreview(song)}
+                    aria-label={
+                      isPreviewing ? `停止试听 ${song.title}` : `试听 ${song.title}`
+                    }
+                    title={isPreviewing ? '停止试听' : '试听旋律'}
+                  >
+                    {isPreviewing ? (
+                      <span className="eq-bars eq-bars--mini" aria-hidden="true">
+                        <span className="eq-bar" />
+                        <span className="eq-bar" />
+                        <span className="eq-bar" />
+                      </span>
+                    ) : (
+                      <Music size={16} strokeWidth={2.2} />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="play-pill-btn"
+                    onClick={() => handleLaunchSong(song, 'normal')}
+                  >
+                    开始
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </main>
+      ) : (
+        <main className="challenge-view" aria-label="无尽手速测试">
+          <section className="challenge-hero-card">
+            <div className="challenge-hero-head">
+              <div className="challenge-hero-icon" aria-hidden="true">
+                <Zap size={24} fill="currentColor" strokeWidth={2} />
+              </div>
+              <h2 className="challenge-hero-title">无尽手速测试</h2>
+              <p className="challenge-hero-sub">速度持续飙升 · 测出你的极限手速</p>
             </div>
-          </div>
 
-          <a
-            className="playlist-source-btn"
-            href={activePlaylist.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={activePlaylist.sourceLabel}
-          >
-            <span>B站合集</span>
-            <ExternalLink size={11} />
-          </a>
-        </div>
+            <div className="challenge-record-box">
+              {speedTestRecord.bestTilesPerSecond > 0 ? (
+                <>
+                  <span className="challenge-record-label">历史最高手速</span>
+                  <div className="challenge-record-value-row">
+                    <strong className="challenge-record-num">
+                      {speedTestRecord.bestTilesPerSecond.toFixed(2)}
+                    </strong>
+                    <span className="challenge-record-unit">块/秒</span>
+                  </div>
+                  {speedRankLabel && (
+                    <span className="speed-rank-pill">{speedRankLabel}</span>
+                  )}
+                  <p className="challenge-record-meta">
+                    最高分 {speedTestRecord.bestScore} · 最高连击{' '}
+                    {speedTestRecord.bestCombo}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <span className="challenge-waiting-pill">等待挑战</span>
+                  <p className="challenge-record-meta">
+                    3.0 → 5.0 → 8.0+ 块/秒 · 无尽加速冲刺
+                  </p>
+                </>
+              )}
+            </div>
+
+            {/* Clean Song Picker */}
+            {selectedChallengeSong && (
+              <div className="challenge-picker">
+                <div className="challenge-picker-head">
+                  <span className="challenge-picker-label">选择测速曲目</span>
+                  <div className="challenge-playlist-pills" role="group" aria-label="测速歌单">
+                    {playlists.map((playlist) => {
+                      const active = playlist.id === challengePlaylistId;
+                      return (
+                        <button
+                          key={playlist.id}
+                          type="button"
+                          className={`challenge-playlist-pill ${
+                            active ? 'challenge-playlist-pill--active' : ''
+                          }`}
+                          onClick={() => handleSwitchChallengePlaylist(playlist.id)}
+                        >
+                          {playlist.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="challenge-select-row">
+                  <div className="challenge-select-wrap">
+                    <select
+                      className="challenge-select"
+                      aria-label="选择测速歌曲"
+                      value={selectedChallengeSong.id}
+                      onChange={(e) => {
+                        stopPreviewIfActive();
+                        setChallengeSongId(e.target.value);
+                      }}
+                    >
+                      {challengePlaylistSongs.map((song, idx) => (
+                        <option key={song.id} value={song.id}>
+                          {song.levelNumber ?? idx + 1}. {song.title}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={16}
+                      className="challenge-select-chevron"
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`preview-ghost-btn preview-ghost-btn--boxed ${
+                      previewingSongId === selectedChallengeSong.id
+                        ? 'preview-ghost-btn--active'
+                        : ''
+                    }`}
+                    onClick={() => handleTogglePreview(selectedChallengeSong)}
+                    aria-label={
+                      previewingSongId === selectedChallengeSong.id
+                        ? `停止试听 ${selectedChallengeSong.title}`
+                        : `试听 ${selectedChallengeSong.title}`
+                    }
+                    title={
+                      previewingSongId === selectedChallengeSong.id
+                        ? '停止试听'
+                        : '试听旋律'
+                    }
+                  >
+                    {previewingSongId === selectedChallengeSong.id ? (
+                      <span className="eq-bars eq-bars--mini" aria-hidden="true">
+                        <span className="eq-bar" />
+                        <span className="eq-bar" />
+                        <span className="eq-bar" />
+                      </span>
+                    ) : (
+                      <Music size={16} strokeWidth={2.2} />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {selectedChallengeSong && (
+              <button
+                type="button"
+                className="challenge-start-btn"
+                onClick={() => handleLaunchSong(selectedChallengeSong, 'speed_test')}
+              >
+                <Zap size={17} fill="currentColor" strokeWidth={2.2} />
+                <span>开始测速</span>
+              </button>
+            )}
+          </section>
+        </main>
       )}
 
-      {/* Scrollable Speed Test Banner + Song Card List */}
-      <main
-        ref={songListRef}
-        className="song-list"
-        role="tabpanel"
-        aria-label={activePlaylist ? `${activePlaylist.name}歌单曲目` : '曲目列表'}
-      >
-        {/* Compact Endless Speed Test Quick-Launch Banner */}
-        {featuredSong && (
-          <section className="speed-card--compact" aria-label="无尽手速测试">
-            <div className="speed-compact-left">
-              <div className="speed-compact-emblem" aria-hidden="true">
-                <Zap size={18} fill="currentColor" strokeWidth={2.2} />
-              </div>
-
-              <div className="speed-compact-info">
-                <div className="speed-compact-title-row">
-                  <h2 className="speed-compact-title">无尽手速测试</h2>
-                  {speedRankLabel && (
-                    <span className="speed-rank-pill speed-rank-pill--compact">
-                      {speedRankLabel}
-                    </span>
-                  )}
-                </div>
-
-                {speedTestRecord.bestTilesPerSecond > 0 ? (
-                  <p className="speed-compact-stat">
-                    最高手速{' '}
-                    <strong>{speedTestRecord.bestTilesPerSecond.toFixed(2)}</strong> 块/秒
-                  </p>
-                ) : (
-                  <p className="speed-compact-stat">3.0 → 8.0+ 块/秒 极限挑战</p>
-                )}
-
-                <p className="speed-compact-song">当前测速曲：{featuredSong.title}</p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="speed-compact-btn"
-              onClick={() => handleLaunchSong(featuredSong, 'speed_test')}
-            >
-              <Zap size={13} fill="currentColor" strokeWidth={2.4} />
-              <span>开始测速</span>
-            </button>
-          </section>
-        )}
-
-        {/* Filtered Song Cards */}
-        {filteredSongs.map((song, idx) => {
-          const rec = records[song.id];
-          const stars = rec?.stars ?? 0;
-          const crowns = rec?.crowns ?? 0;
-          const bestScore = rec?.bestScore ?? 0;
-          const bestSpeed = rec?.bestTilesPerSecond ?? 0;
-          const crownsUnlocked = stars >= 3 || crowns > 0;
-          const isPreviewing = previewingSongId === song.id;
-          const isExpanded = Boolean(expandedSongIds[song.id]);
-          const report = song.rhythmReport;
-          const speedProfile = resolveSongSpeedProfile(song);
-          const levelNum = song.levelNumber ?? idx + 1;
-
-          return (
-            <article key={song.id} className="song-card">
-              <div className="song-card-top">
-                <button
-                  type="button"
-                  className={`preview-btn ${isPreviewing ? 'preview-btn--playing' : ''}`}
-                  onClick={() => handleTogglePreview(song)}
-                  aria-label={isPreviewing ? `停止试听 ${song.title}` : `试听 ${song.title}`}
-                  title={isPreviewing ? '停止试听' : '试听旋律'}
-                >
-                  {isPreviewing ? (
-                    <span className="eq-bars" aria-hidden="true">
-                      <span className="eq-bar" />
-                      <span className="eq-bar" />
-                      <span className="eq-bar" />
-                    </span>
-                  ) : (
-                    <Music size={20} strokeWidth={2.3} />
-                  )}
-                </button>
-
-                <div className="song-meta">
-                  <div className="song-title-row">
-                    <span
-                      className="song-level-badge"
-                      aria-label={`第 ${levelNum} 关`}
-                    >
-                      第 {levelNum} 关
-                    </span>
-                    <h2 className="song-title">{song.title}</h2>
-                  </div>
-                  <p className="song-subtitle">
-                    {song.subtitle} · {song.artist}
-                  </p>
-                  <div className="song-tags">
-                    {song.tag && (
-                      <span className="song-tag song-tag--category">{song.tag}</span>
-                    )}
-                    <span className="song-tag">BPM {song.bpm}</span>
-                    <span className={`song-tag song-tag--difficulty-${song.difficulty}`}>
-                      {song.difficultyLabel}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Dual Star + Crown Progress & Play CTA */}
-              <div className="song-card-bottom">
-                <div className="song-progress-col">
-                  <div
-                    className="dual-rating-row"
-                    aria-label={`星星 ${stars} 颗${crownsUnlocked ? `，皇冠 ${crowns} 顶` : '，三星通关解锁三冠'}`}
-                  >
-                    <div className="rating-row">
-                      {[1, 2, 3].map((slot) => {
-                        const earned = stars >= slot;
-                        return (
-                          <span
-                            key={`star-${slot}`}
-                            className={`rating-icon ${earned ? 'rating-icon--earned' : ''}`}
-                          >
-                            <StarEmblem earned={earned} size={16} />
-                          </span>
-                        );
-                      })}
-                    </div>
-
-                    {crownsUnlocked ? (
-                      <>
-                        <span className="rating-tier-divider" aria-hidden="true" />
-                        <div className="rating-row">
-                          {[1, 2, 3].map((slot) => {
-                            const earned = crowns >= slot;
-                            return (
-                              <span
-                                key={`crown-${slot}`}
-                                className={`rating-icon ${earned ? 'rating-icon--earned' : ''}`}
-                              >
-                                <CrownEmblem earned={earned} size={17} />
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </>
-                    ) : (
-                      <span className="crown-unlock-hint">
-                        <CrownEmblem earned={false} size={12} />
-                        <span>三星解锁三冠</span>
-                      </span>
-                    )}
-                  </div>
-
-                  {bestScore > 0 ? (
-                    <div className="song-best-score">
-                      最高分 <strong>{bestScore}</strong>
-                      {bestSpeed > 0 && (
-                        <>
-                          <span className="song-score-dot">·</span>
-                          <strong>{bestSpeed.toFixed(2)}</strong> 块/秒
-                        </>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="song-best-score song-best-score--empty">
-                      初速 {speedProfile.initialBps.toFixed(2)} 块/秒 · 等待挑战
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  className="play-btn"
-                  onClick={() => handleLaunchSong(song, 'normal')}
-                >
-                  <Play size={14} fill="currentColor" strokeWidth={2.5} />
-                  <span>开始</span>
-                </button>
-              </div>
-
-              {/* Compact Collapsible Rhythm & 4-Lane Strip */}
-              <div className="rhythm-accordion">
-                <button
-                  type="button"
-                  className={`rhythm-toggle-bar ${isExpanded ? 'rhythm-toggle-bar--open' : ''}`}
-                  onClick={() => handleToggleExpand(song.id)}
-                  aria-expanded={isExpanded}
-                  aria-label={`${isExpanded ? '收起' : '展开'} ${song.title} 四轨音区详情`}
-                >
-                  <span className="rhythm-toggle-stats">
-                    <span className="rhythm-toggle-stat">
-                      <span className="rhythm-dot rhythm-dot--short" />
-                      短块 {report.shortTileCount}
-                    </span>
-                    <span className="rhythm-toggle-sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="rhythm-toggle-stat">
-                      <span className="rhythm-dot rhythm-dot--long" />
-                      长块 {report.longTileCount}
-                    </span>
-                    <span className="rhythm-toggle-sep" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="rhythm-toggle-stat">
-                      <span className="rhythm-dot rhythm-dot--double" />
-                      双键 {report.doubleTileCount}
-                    </span>
-                  </span>
-
-                  <span className="rhythm-toggle-action">
-                    <span>四轨音区</span>
-                    <ChevronDown
-                      size={13}
-                      className={`rhythm-toggle-chevron ${
-                        isExpanded ? 'rhythm-toggle-chevron--open' : ''
-                      }`}
-                    />
-                  </span>
-                </button>
-
-                <div
-                  className={`rhythm-collapse ${isExpanded ? 'rhythm-collapse--open' : ''}`}
-                  aria-hidden={!isExpanded}
-                >
-                  <div className="rhythm-collapse-inner">
-                    <div className="speed-curve-bar" aria-label="关卡速率曲线">
-                      <span className="speed-curve-chip">
-                        初速 <strong>{speedProfile.initialBps.toFixed(2)}</strong>
-                      </span>
-                      <span className="speed-curve-arrow" aria-hidden="true">
-                        →
-                      </span>
-                      <span className="speed-curve-chip">
-                        三星 <strong>{speedProfile.threeStarBps.toFixed(2)}</strong>
-                      </span>
-                      <span className="speed-curve-arrow" aria-hidden="true">
-                        →
-                      </span>
-                      <span className="speed-curve-chip">
-                        三冠 <strong>{speedProfile.threeCrownBps.toFixed(2)}</strong>
-                      </span>
-                      <span className="speed-curve-arrow" aria-hidden="true">
-                        →
-                      </span>
-                      <span className="speed-curve-chip speed-curve-chip--endless">
-                        ∞ +{speedProfile.endlessGrowthPerLoop.toFixed(2)}/轮
-                      </span>
-                    </div>
-
-                    <div className="lane-profile-grid">
-                      {LANE_INDICES.map((laneIdx) => {
-                        const profile =
-                          report.laneProfiles.find((p) => p.lane === laneIdx) ??
-                          report.laneProfiles[laneIdx];
-                        const keyLabel = formatKeyCodeLabel(keyBindings[laneIdx]);
-
-                        return (
-                          <div key={laneIdx} className="lane-chip">
-                            <div className="lane-chip-top">
-                              <span className="lane-chip-key">{keyLabel}</span>
-                              <span className="lane-chip-role">
-                                {profile?.roleLabel ?? `轨 ${laneIdx + 1}`}
-                              </span>
-                            </div>
-                            <span className="lane-chip-range">
-                              {profile?.pitchRange ?? 'AUTO'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {song.sourceUrl && (
-                      <a
-                        className="song-source-link"
-                        href={song.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        tabIndex={isExpanded ? 0 : -1}
-                      >
-                        <ExternalLink size={11} />
-                        <span>旋律参考来源</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </main>
-
-      {/* Subtle Piano Tiles 2 Footer */}
-      <footer className="select-footer">
-        <div className="select-footer-pill">
-          <span>
-            桌面端 {keyBindings.map(formatKeyCodeLabel).join(' · ')} 弹奏 · 顶部 ⚙️ 可换皮肤与改键
+      {/* Clean 3-Item Piano Tiles 2 Bottom Navigation Bar */}
+      <nav className="bottom-nav" aria-label="主导航">
+        <button
+          type="button"
+          className={`bottom-nav-item ${
+            bottomTab === 'music' ? 'bottom-nav-item--active' : ''
+          }`}
+          onClick={() => handleSwitchBottomTab('music')}
+          aria-current={bottomTab === 'music' ? 'page' : undefined}
+        >
+          <span className="bottom-nav-icon" aria-hidden="true">
+            <Music size={20} strokeWidth={2.2} />
           </span>
-        </div>
-      </footer>
+          <span className="bottom-nav-label">音乐</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bottom-nav-item ${
+            bottomTab === 'challenge' ? 'bottom-nav-item--active' : ''
+          }`}
+          onClick={() => handleSwitchBottomTab('challenge')}
+          aria-current={bottomTab === 'challenge' ? 'page' : undefined}
+        >
+          <span className="bottom-nav-icon" aria-hidden="true">
+            <Trophy size={20} strokeWidth={2.2} />
+          </span>
+          <span className="bottom-nav-label">挑战</span>
+        </button>
+
+        <button
+          type="button"
+          className="bottom-nav-item"
+          onClick={handleOpenSettingsClick}
+          title={`皮肤与键位设置（当前：${activeSkin.name}）`}
+        >
+          <span className="bottom-nav-icon bottom-nav-icon--settings" aria-hidden="true">
+            <Settings size={20} strokeWidth={2.2} />
+            <span
+              className="bottom-nav-skin-dot"
+              style={{ background: activeSkin.swatchGradient }}
+            />
+          </span>
+          <span className="bottom-nav-label">设置</span>
+        </button>
+      </nav>
     </div>
   );
 };

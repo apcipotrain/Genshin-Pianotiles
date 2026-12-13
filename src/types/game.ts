@@ -71,9 +71,15 @@ export interface RhythmSegmentationReport {
   longTileCount: number;
   doubleTileCount: number;
   phraseCount: number;
-  /** Average musical density in tiles per beat */
+  /** Fundamental rhythmic grid unit in score beats (e.g. 0.5 for 16th-note runs, 1.0 for 8th-note flow) */
+  gridUnit: number;
+  /** Total span in original score beats before grid normalization */
+  totalScoreBeats: number;
+  /** Average musical note onsets per original score beat */
+  notesPerScoreBeat: number;
+  /** Average tile count per normalized grid unit */
   avgDensityPerBeat: number;
-  /** Auto-computed 4-lane pitch & role profiles */
+  /** 4-lane summary profiles */
   laneProfiles: LaneProfile[];
 }
 
@@ -92,17 +98,28 @@ export interface ChartTileSpec {
   section?: string;
 }
 
-export interface SpeedProfile {
-  /** Initial gameplay falling speed in tiles/sec (typically 3.0 - 4.0) */
-  initialBps: number;
-  /** Target gameplay speed upon reaching 3 Stars in tiles/sec (typically 4.65 - 5.45) */
-  threeStarBps: number;
-  /** Target gameplay speed upon reaching 3 Crowns in tiles/sec (typically 6.0 - 7.2) */
-  threeCrownBps: number;
-  /** Continuous speed increment per endless loop after 3 Crowns (tiles/sec) */
-  endlessGrowthPerLoop: number;
-  /** Upper speed safety cap in endless mode (tiles/sec) */
-  maxEndlessBps: number;
+/**
+ * Rhythm-derived tempo model computed purely from the song's musical BPM,
+ * segmented gridUnit, and melodic note density — no hardcoded speed tables.
+ */
+export interface TempoModel {
+  bpm: number;
+  gridUnit: number;
+  notesPerScoreBeat: number;
+  /** Natural score-beats per second at 1.00x musical tempo */
+  naturalScoreBps: number;
+  /** Natural normalized grid-units per second at 1.00x musical tempo */
+  naturalGridBps: number;
+  /** Average actual tiles tapped per second at 1.00x musical tempo */
+  naturalNotesPerSec: number;
+  /** Tempo multiplier upon completing 3 Stars (Pass 1) */
+  threeStarMultiplier: number;
+  /** Tempo multiplier upon completing 3 Crowns (Pass 4) */
+  threeCrownMultiplier: number;
+  /** Multiplier growth per endless loop after 3 Crowns */
+  endlessMultiplierPerLoop: number;
+  /** Upper safety multiplier ceiling in endless mode */
+  maxMultiplier: number;
 }
 
 export interface SongDefinition {
@@ -116,10 +133,10 @@ export interface SongDefinition {
   subtitle: string;
   artist: string;
   bpm: number;
-  /** Musical preview playback speed in beats per second */
+  /** Reference musical beat rate (retained for compatibility) */
   baseBeatsPerSecond: number;
-  /** Per-song gameplay speed curve (Initial -> 3 Stars -> 3 Crowns -> Endless) */
-  speedProfile?: SpeedProfile;
+  /** Automatically derived rhythm-driven tempo model */
+  tempoModel?: TempoModel;
   /** Total beats in one full loop of the song */
   totalBeats: number;
   difficulty: 'easy' | 'medium' | 'hard';

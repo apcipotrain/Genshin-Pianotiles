@@ -1,5 +1,9 @@
 import { pianoEngine } from '../audio/pianoEngine';
-import { resolveSongSpeedProfile } from '../songs/speedProfiles';
+import {
+  deriveTempoModel,
+  DynamicLaneAllocator,
+  evaluateTempoAtProgress,
+} from '../algorithms';
 import { DEFAULT_SKIN_ID, getSkinTheme, type SkinTheme } from '../theme/skins';
 import type {
   ActiveTile,
@@ -9,8 +13,8 @@ import type {
   HudSnapshot,
   LaneIndex,
   SongDefinition,
-  SpeedProfile,
   StageTier,
+  TempoModel,
 } from '../types/game';
 import {
   triggerErrorHaptic,
@@ -37,16 +41,17 @@ interface FailSequenceState {
   targetRollbackPx: number;
 }
 
-const LOOKAHEAD_BEATS = 14;
+const LOOKAHEAD_BEATS = 22;
 const HUD_THROTTLE_MS = 80;
-const HOLD_TICK_BEATS = 0.5;
 const HOLD_SPARKLE_INTERVAL_MS = 42;
 const RECENT_HIT_DEBOUNCE_MS = 95;
 const WRONG_FAIL_DURATION_MS = 560;
 const MISSED_FAIL_DURATION_MS = 580;
+const GROUP_BEAT_EPSILON = 0.001;
+const EARLIEST_BEAT_EPSILON = 0.02;
 
-const SPEED_TEST_ACCEL_PER_BEAT = 0.036;
-const SPEED_TEST_MAX_TPS = 10.5;
+const SPEED_TEST_MULTIPLIER_PER_SCORE_BEAT = 0.015;
+const SPEED_TEST_MAX_MULTIPLIER = 3.2;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -64,13 +69,15 @@ function easeOutCubic(t: number): number {
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly speedProfile: SpeedProfile;
+  private readonly tempoModel: TempoModel;
+  private readonly holdTickBeats: number;
   private readonly mode: GameMode;
   private readonly sortedSpecs: ChartTileSpec[];
   private readonly totalBeats: number;
   private readonly initialBeat: number;
   private readonly callbacks: GameEngineCallbacks;
   private readonly renderer: PianoTilesRenderer;
+  private readonly laneAllocator = new DynamicLaneAllocator();
 
   private width = 390;
   private height = 760;
@@ -92,7 +99,8 @@ export class GameEngine {
   private tier: StageTier = 'stars';
   private tierProgress = 0;
   private speedMultiplier = 1.0;
-  private currentLiveBps = 3.2;
+  private currentGridBps = 3.0;
+  private currentEffectiveNotesPerSec = 3.0;
   private peakTilesPerSecond = 0;
   private loopCount = 0;
   private lastAnnouncedLoop = 0;
@@ -130,7 +138,8 @@ export class GameEngine {
 
     this.canvas = canvas;
     this.ctx = context;
-    this.speedProfile = resolveSongSpeedProfile(song);
+    this.tempoModel = song.tempoModel ?? deriveTempoModel(song.bpm, song.rhythmReport);
+    this.holdTickBeats = this.tempoModel.gridUnit < 0.75 ? 1.0 : 0.5;
     this.mode = mode;
     this.callbacks = callbacks;
     this.renderer = new PianoTilesRenderer(skin);
@@ -339,7 +348,11 @@ export class GameEngine {
   }
 
   private getLiveTilesPerSecond(): number {
-    return this.currentLiveBps;
+    return this.currentEffectiveNotesPerSec;
+  }
+
+  private getLiveGridScrollSpeed(): number {
+    return this.currentGridBps;
   }
 
   private initDimensionsFromCanvas(): void {
@@ -351,7 +364,7 @@ export class GameEngine {
   }
 
   private resetRunState(): void {
-    const startBps = this.speedProfile.initialBps;
+    const startEffectiveTps = this.tempoModel.naturalNotesPerSec;
 
     this.phase = 'ready';
     this.currentBeat = this.initialBeat;
@@ -362,12 +375,13 @@ export class GameEngine {
     this.crowns = 0;
     this.tier = this.mode === 'speed_test' ? 'endless' : 'stars';
     this.tierProgress = 0;
-    this.currentLiveBps = startBps;
     this.speedMultiplier = 1.0;
+    this.currentGridBps = this.tempoModel.naturalGridBps;
+    this.currentEffectiveNotesPerSec = startEffectiveTps;
     this.peakTilesPerSecond = 0;
     this.loopCount = 0;
     this.lastAnnouncedLoop = 0;
-    this.lastAnnouncedSpeedInt = Math.floor(startBps);
+    this.lastAnnouncedSpeedInt = Math.floor(startEffectiveTps);
     this.tilesHit = 0;
     this.shortTilesHit = 0;
     this.longTilesHit = 0;
@@ -379,6 +393,7 @@ export class GameEngine {
     this.nextTileId = 1;
     this.spawnLoopIndex = 0;
     this.spawnSpecIndex = 0;
+    this.laneAllocator.reset();
     this.laneFlashes = [0, 0, 0, 0];
     this.laneHeld = [false, false, false, false];
     this.pressedKeys.clear();
@@ -434,8 +449,8 @@ export class GameEngine {
 
     if (this.phase === 'playing') {
       const dtSec = dtMs / 1000;
-      const tilesPerSec = this.getLiveTilesPerSecond();
-      const dtBeats = tilesPerSec * dtSec;
+      const gridScrollSpeed = this.getLiveGridScrollSpeed();
+      const dtBeats = gridScrollSpeed * dtSec;
 
       this.currentBeat += dtBeats;
 
@@ -513,7 +528,8 @@ export class GameEngine {
   }
 
   private getTileUnitHeight(): number {
-    return this.height / 4.25;
+    // Keep visual tile proportions crisp whether the song uses 0.5-beat or 1.0-beat grid slots
+    return this.tempoModel.gridUnit < 0.75 ? this.height / 5.2 : this.height / 4.25;
   }
 
   private getHitLineY(): number {
@@ -541,6 +557,13 @@ export class GameEngine {
     return clamp(raw, 0, 3) as LaneIndex;
   }
 
+  private assignRandomLanesForGroup(
+    groupSpecs: readonly ChartTileSpec[],
+    worldBeat: number
+  ): LaneIndex[] {
+    return this.laneAllocator.assignForGroup(groupSpecs, worldBeat);
+  }
+
   private spawnUpcomingTiles(): void {
     if (this.sortedSpecs.length === 0) return;
 
@@ -549,36 +572,54 @@ export class GameEngine {
 
     while (safety < 256) {
       safety++;
-      const spec = this.sortedSpecs[this.spawnSpecIndex];
-      const worldBeat = this.spawnLoopIndex * this.totalBeats + spec.beat;
+      const firstSpec = this.sortedSpecs[this.spawnSpecIndex];
+      const groupLoopIndex = this.spawnLoopIndex;
+      const groupBeat = firstSpec.beat;
+      const worldBeat = groupLoopIndex * this.totalBeats + groupBeat;
 
       if (worldBeat > horizonBeat) {
         break;
       }
 
-      const isStartTile =
-        this.spawnLoopIndex === 0 && Math.abs(spec.beat - this.initialBeat) < 0.001;
+      // Collect all simultaneous specs sharing this exact onset beat (e.g. double tiles)
+      const groupSpecs: ChartTileSpec[] = [];
+      const groupSpecIndices: number[] = [];
 
-      this.tiles.push({
-        id: this.nextTileId++,
-        specIndex: this.spawnSpecIndex,
-        loopIndex: this.spawnLoopIndex,
-        beat: worldBeat,
-        durationBeats: Math.max(0.5, spec.durationBeats),
-        lane: spec.lane,
-        type: spec.type,
-        notes: spec.notes,
-        isStartTile,
-        state: 'active',
-        holdProgress: 0,
-        holdTicksAwarded: 0,
-        stateChangedAt: 0,
-      });
+      while (
+        this.spawnSpecIndex < this.sortedSpecs.length &&
+        Math.abs(this.sortedSpecs[this.spawnSpecIndex].beat - groupBeat) <= GROUP_BEAT_EPSILON
+      ) {
+        groupSpecs.push(this.sortedSpecs[this.spawnSpecIndex]);
+        groupSpecIndices.push(this.spawnSpecIndex);
+        this.spawnSpecIndex++;
+      }
 
-      this.spawnSpecIndex++;
       if (this.spawnSpecIndex >= this.sortedSpecs.length) {
         this.spawnSpecIndex = 0;
         this.spawnLoopIndex++;
+      }
+
+      const assignedLanes = this.assignRandomLanesForGroup(groupSpecs, worldBeat);
+      const isStartTile =
+        groupLoopIndex === 0 && Math.abs(groupBeat - this.initialBeat) < GROUP_BEAT_EPSILON;
+
+      for (let i = 0; i < groupSpecs.length; i++) {
+        const spec = groupSpecs[i];
+        this.tiles.push({
+          id: this.nextTileId++,
+          specIndex: groupSpecIndices[i],
+          loopIndex: groupLoopIndex,
+          beat: worldBeat,
+          durationBeats: Math.max(0.5, spec.durationBeats),
+          lane: assignedLanes[i],
+          type: spec.type,
+          notes: spec.notes,
+          isStartTile,
+          state: 'active',
+          holdProgress: 0,
+          holdTicksAwarded: 0,
+          stateChangedAt: 0,
+        });
       }
     }
   }
@@ -637,48 +678,37 @@ export class GameEngine {
     isKeyboard: boolean
   ): void {
     const tileUnitHeight = this.getTileUnitHeight();
-    const hitForgiveness = tileUnitHeight * 0.24;
 
+    // 1. Strict sequential order (不允许跨着点): find the earliest active (unhit) tile beat
+    let earliestBeat = Infinity;
+    for (let i = 0; i < this.tiles.length; i++) {
+      const t = this.tiles[i];
+      if (t.state === 'active' && t.beat < earliestBeat) {
+        earliestBeat = t.beat;
+      }
+    }
+
+    // 2. Only active tiles at earliestBeat (within 0.02 beats for simultaneous double tiles) are eligible
     let matchedTile: ActiveTile | null = null;
-
-    if (isKeyboard) {
-      // Keyboard: select the lowest (earliest) active tile in this lane currently visible on screen
+    if (earliestBeat !== Infinity) {
+      const touchForgiveness = tileUnitHeight * 0.45;
       for (let i = 0; i < this.tiles.length; i++) {
         const tile = this.tiles[i];
         if (tile.state !== 'active' || tile.lane !== lane) continue;
-        const { topY, bottomY } = this.getTileBoundsY(tile);
-        if (bottomY > 0 && topY < this.height) {
-          matchedTile = tile;
-          break;
-        }
-      }
-    } else {
-      // Touch / mouse:
-      // 1) Check direct vertical bounds + generous mobile forgiveness
-      for (let i = 0; i < this.tiles.length; i++) {
-        const tile = this.tiles[i];
-        if (tile.state !== 'active' || tile.lane !== lane) continue;
-        const { topY, bottomY } = this.getTileBoundsY(tile);
-        if (tapY >= topY - hitForgiveness && tapY <= bottomY + hitForgiveness) {
-          matchedTile = tile;
-          break;
-        }
-      }
+        if (Math.abs(tile.beat - earliestBeat) > EARLIEST_BEAT_EPSILON) continue;
 
-      // 2) Piano Tiles 2 classic lowest-tile forgiveness if tapping the lowest visible unhit tile's lane
-      if (!matchedTile) {
-        const lowestVisible = this.findLowestActiveTile();
-        if (lowestVisible && lowestVisible.lane === lane) {
-          const { topY, bottomY } = this.getTileBoundsY(lowestVisible);
-          const wideForgiveness = tileUnitHeight * 0.45;
-          if (
-            bottomY > 0 &&
-            topY < this.height &&
-            tapY >= topY - wideForgiveness &&
-            tapY <= bottomY + wideForgiveness
-          ) {
-            matchedTile = lowestVisible;
-          }
+        const { topY, bottomY } = this.getTileBoundsY(tile);
+        const isVisible = bottomY > 0 && topY < this.height;
+        if (!isVisible) continue;
+
+        if (isKeyboard) {
+          matchedTile = tile;
+          break;
+        }
+
+        if (tapY >= topY - touchForgiveness && tapY <= bottomY + touchForgiveness) {
+          matchedTile = tile;
+          break;
         }
       }
     }
@@ -689,26 +719,17 @@ export class GameEngine {
       return;
     }
 
-    // Prevent accidental touch-bounce right on a tile that was just hit
-    if (!isKeyboard && this.isRecentHitDebounce(lane, tapY, now, hitForgiveness * 0.65)) {
+    // Prevent accidental touch-bounce right on a tile that was just hit (< 95ms)
+    if (!isKeyboard && this.isRecentHitDebounce(lane, tapY, now, tileUnitHeight * 0.16)) {
       return;
     }
 
-    // Wrong white-tile tap!
+    // Wrong tap or illegal skip ahead over an earlier unhit tile!
     const wrongTopY = isKeyboard
       ? clamp(this.getHitLineY() - tileUnitHeight * 0.9, 0, Math.max(0, this.height - tileUnitHeight))
       : clamp(tapY - tileUnitHeight * 0.5, 0, Math.max(0, this.height - tileUnitHeight));
 
     this.beginFailSequence('wrong_tile', lane, wrongTopY, tileUnitHeight, null, now);
-  }
-
-  private findLowestActiveTile(): ActiveTile | null {
-    for (let i = 0; i < this.tiles.length; i++) {
-      if (this.tiles[i].state === 'active') {
-        return this.tiles[i];
-      }
-    }
-    return null;
   }
 
   private isRecentHitDebounce(
@@ -819,11 +840,11 @@ export class GameEngine {
       const fillTopY = bottomY - tileHeight * tile.holdProgress;
       const laneCenterX = (tile.lane + 0.5) * laneWidth;
 
-      // Award +1 bonus per 0.5 beats held
-      const maxTicks = Math.max(1, Math.floor(tile.durationBeats / HOLD_TICK_BEATS));
+      // Award +1 bonus per rhythmic hold segment
+      const maxTicks = Math.max(1, Math.floor(tile.durationBeats / this.holdTickBeats));
       const earnedTicks = Math.min(
         maxTicks,
-        Math.floor((tile.holdProgress * tile.durationBeats) / HOLD_TICK_BEATS)
+        Math.floor((tile.holdProgress * tile.durationBeats) / this.holdTickBeats)
       );
 
       if (earnedTicks > tile.holdTicksAwarded) {
@@ -898,14 +919,6 @@ export class GameEngine {
   }
 
   private updateNormalProgression(now: number): void {
-    const {
-      initialBps,
-      threeStarBps,
-      threeCrownBps,
-      endlessGrowthPerLoop,
-      maxEndlessBps,
-    } = this.speedProfile;
-
     const elapsedBeats = Math.max(0, this.currentBeat - this.initialBeat);
     const u = elapsedBeats / this.totalBeats;
     const newLoopCount = Math.max(0, Math.floor(u));
@@ -913,28 +926,17 @@ export class GameEngine {
 
     this.loopCount = newLoopCount;
 
-    // Per-song smooth continuous speed curve:
-    // Pass 1 (0 -> 3★): initialBps (~3-4) -> threeStarBps (~5)
-    // Pass 2-4 (3★ -> 3♛): threeStarBps (~5) -> threeCrownBps (~6-7)
-    // Pass 5+ (Endless): threeCrownBps + (u - 4) * endlessGrowthPerLoop
-    let liveBps: number;
-    if (u <= 1) {
-      liveBps = initialBps + (threeStarBps - initialBps) * u;
-    } else if (u <= 4) {
-      const crownT = (u - 1) / 3;
-      liveBps = threeStarBps + (threeCrownBps - threeStarBps) * crownT;
-    } else {
-      const endlessLoops = u - 4;
-      liveBps = Math.min(maxEndlessBps, threeCrownBps + endlessLoops * endlessGrowthPerLoop);
-    }
+    // Rhythm-derived musical tempo progression (no hardcoded per-song speed overrides)
+    const liveTempo = evaluateTempoAtProgress(this.tempoModel, u);
+    this.speedMultiplier = liveTempo.multiplier;
+    this.currentGridBps = liveTempo.gridBps;
+    this.currentEffectiveNotesPerSec = liveTempo.effectiveNotesPerSec;
 
-    this.currentLiveBps = liveBps;
-    this.speedMultiplier = liveBps / Math.max(0.5, initialBps);
-
+    const liveBps = liveTempo.effectiveNotesPerSec;
     let milestoneTriggered = false;
 
     if (u < 1) {
-      // Stage 1: 三星闯关 (Pass 1)
+      // Stage 1: 三星闯关 (Pass 1 — natural song rhythm)
       this.tier = 'stars';
       this.tierProgress = loopFrac;
 
@@ -945,7 +947,7 @@ export class GameEngine {
         triggerMilestoneHaptic();
         this.renderer.spawnMilestoneBanner(
           '★ 一星达成',
-          `当前 ${liveBps.toFixed(2)} 块/秒 · 渐入佳境`,
+          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
           false,
           now
         );
@@ -956,7 +958,7 @@ export class GameEngine {
         triggerMilestoneHaptic();
         this.renderer.spawnMilestoneBanner(
           '★★ 二星达成',
-          `当前 ${liveBps.toFixed(2)} 块/秒 · 冲刺三星`,
+          `${liveTempo.multiplier.toFixed(2)}× · 冲刺三星`,
           false,
           now
         );
@@ -971,7 +973,7 @@ export class GameEngine {
         triggerMilestoneHaptic();
         this.renderer.spawnMilestoneBanner(
           '★★★ 三星通关 · 三冠开启!',
-          `已达 ${threeStarBps.toFixed(2)} 块/秒 · 冲向三冠`,
+          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
           false,
           now
         );
@@ -991,14 +993,14 @@ export class GameEngine {
         if (earnedCrowns === 1) {
           this.renderer.spawnMilestoneBanner(
             '♛ 一冠达成!',
-            `速度升至 ${liveBps.toFixed(2)} 块/秒 · 冲向二冠`,
+            `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
             true,
             now
           );
         } else {
           this.renderer.spawnMilestoneBanner(
             '♛♛ 二冠达成!',
-            `速度升至 ${liveBps.toFixed(2)} 块/秒 · 冲向三冠`,
+            `${liveTempo.multiplier.toFixed(2)}× · 冲向三冠`,
             true,
             now
           );
@@ -1021,7 +1023,7 @@ export class GameEngine {
         triggerMilestoneHaptic();
         this.renderer.spawnMilestoneBanner(
           '♛♛♛ 三冠达成 · 进入无尽模式!',
-          `已达 ${threeCrownBps.toFixed(2)} 块/秒 · 持续加速`,
+          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
           true,
           now
         );
@@ -1033,7 +1035,7 @@ export class GameEngine {
         const endlessRound = newLoopCount - 3;
         this.renderer.spawnMilestoneBanner(
           `∞ 无尽第 ${endlessRound} 轮!`,
-          `${liveBps.toFixed(2)} 块/秒 · 手速狂飙`,
+          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
           true,
           now
         );
@@ -1046,16 +1048,18 @@ export class GameEngine {
   }
 
   private updateSpeedTestProgression(now: number): void {
-    const startBps = this.speedProfile.initialBps;
-    const elapsedBeats = Math.max(0, this.currentBeat - this.initialBeat);
-    const liveTps = Math.min(
-      SPEED_TEST_MAX_TPS,
-      startBps + elapsedBeats * SPEED_TEST_ACCEL_PER_BEAT
+    const elapsedGridBeats = Math.max(0, this.currentBeat - this.initialBeat);
+    const elapsedScoreBeats = elapsedGridBeats * this.tempoModel.gridUnit;
+    const multiplier = Math.min(
+      SPEED_TEST_MAX_MULTIPLIER,
+      1.0 + elapsedScoreBeats * SPEED_TEST_MULTIPLIER_PER_SCORE_BEAT
     );
 
-    this.currentLiveBps = liveTps;
-    this.speedMultiplier = liveTps / Math.max(0.5, startBps);
-    this.loopCount = Math.max(0, Math.floor(elapsedBeats / this.totalBeats));
+    const liveTps = this.tempoModel.naturalNotesPerSec * multiplier;
+    this.speedMultiplier = multiplier;
+    this.currentGridBps = this.tempoModel.naturalGridBps * multiplier;
+    this.currentEffectiveNotesPerSec = liveTps;
+    this.loopCount = Math.max(0, Math.floor(elapsedGridBeats / this.totalBeats));
     this.tier = 'endless';
     this.tierProgress = clamp((liveTps - 3.0) / 5.0, 0, 1);
 

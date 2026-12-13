@@ -13,11 +13,11 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const LANE_META: ReadonlyArray<{ lane: LaneIndex; name: string; zone: string }> = [
-  { lane: 0, name: '轨道 1', zone: '低音' },
-  { lane: 1, name: '轨道 2', zone: '中低音' },
-  { lane: 2, name: '轨道 3', zone: '中高音' },
-  { lane: 3, name: '轨道 4', zone: '高音' },
+const LANE_META: ReadonlyArray<{ lane: LaneIndex; name: string }> = [
+  { lane: 0, name: '轨道 1' },
+  { lane: 1, name: '轨道 2' },
+  { lane: 2, name: '轨道 3' },
+  { lane: 3, name: '轨道 4' },
 ];
 
 const IGNORED_REBIND_CODES = new Set([
@@ -228,7 +228,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="keybind-grid">
-              {LANE_META.map(({ lane, name, zone }) => {
+              {LANE_META.map(({ lane, name }) => {
                 const isArmed = capturingLane === lane;
                 const keyLabel = formatKeyCodeLabel(keyBindings[lane]);
 
@@ -239,10 +239,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className={`keybind-slot ${isArmed ? 'keybind-slot--armed' : ''}`}
                     onClick={() => handleLaneClick(lane)}
                     aria-pressed={isArmed}
-                    aria-label={`${name}（${zone}），当前按键 ${keyLabel}`}
+                    aria-label={`${name}，当前按键 ${keyLabel}`}
                   >
                     <span className="keybind-slot-lane">{name}</span>
-                    <span className="keybind-slot-zone">{zone}</span>
                     <span
                       className={`keybind-slot-cap ${
                         isArmed ? 'keybind-slot-cap--prompt' : ''

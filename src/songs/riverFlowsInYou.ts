@@ -3,7 +3,7 @@ import type {
   RawMusicEvent,
   SongDefinition,
 } from '../types/game';
-import { generatePianoTilesChart } from './rhythmChartGenerator';
+import { generatePianoTilesChart } from '../algorithms';
 
 function n(
   pitch: string,
