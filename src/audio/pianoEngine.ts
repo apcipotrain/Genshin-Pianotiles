@@ -1,8 +1,10 @@
 import type { PianoNoteSpec, SongDefinition } from '../types/game';
 
 interface ActiveVoice {
+  midi: number;
+  isAccompaniment: boolean;
   stopAt: number;
-  fadeOut: (now: number) => void;
+  fadeOut: (now: number, releaseSec?: number) => void;
 }
 
 type AudioContextConstructor = typeof AudioContext;
@@ -42,6 +44,7 @@ export class PianoEngine {
 
   private readonly midiCache = new Map<string, number | null>();
   private readonly activeVoices = new Set<ActiveVoice>();
+  private lastBassPitchClass: number | null = null;
 
   private muted = false;
   private unlocked = false;
@@ -95,7 +98,8 @@ export class PianoEngine {
     pitch: string,
     velocity = 0.78,
     duration = 1.6,
-    delay = 0
+    delay = 0,
+    isAccompaniment = false
   ): void {
     if (this.muted) {
       return;
@@ -116,18 +120,23 @@ export class PianoEngine {
     }
 
     const clampedVel = Math.max(0.08, Math.min(1, velocity));
+    // Exact 12-TET concert pitch (A4 = 440.00 Hz)
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
     const now = ctx.currentTime;
     const startTime = now + Math.max(0, delay);
 
+    // Re-strike damping: softly damp any already-ringing voice of the exact same MIDI pitch
+    // to prevent comb-filtering / phase cancellation that warps perceived pitch!
+    this.dampSamePitchVoices(midi, startTime);
     this.enforceVoiceLimit(now);
 
     // Register-dependent piano acoustic characteristics
-    // Lower strings decay slower and carry warmer body; higher strings shimmer and decay faster
+    // Lower strings decay moderately without bleeding across chords; treble sings cleanly
     const registerNorm = Math.max(0, Math.min(1, (midi - 36) / 60));
-    const registerDecayScale = 1.38 - registerNorm * 0.58;
-    const baseSustain = Math.max(0.55, Math.min(4.2, duration * registerDecayScale));
-    const releaseTime = 0.18 + (1 - registerNorm) * 0.12;
+    const registerDecayScale = 1.18 - registerNorm * 0.42;
+    const maxAllowedSustain = isAccompaniment ? 2.1 : 3.2;
+    const baseSustain = Math.max(0.48, Math.min(maxAllowedSustain, duration * registerDecayScale));
+    const releaseTime = 0.16 + (1 - registerNorm) * 0.09;
     const endTime = startTime + baseSustain + releaseTime;
 
     // Select register-appropriate harmonic wave
@@ -170,7 +179,7 @@ export class PianoEngine {
     voiceOutput.connect(this.masterInput);
     filter.connect(voiceGain);
 
-    // Dual slightly detuned unison string oscillators (grand piano chorus warmth)
+    // Ultra-pure concert-tuned symmetric unison pair (±0.35 cents max -> zero sour beating!)
     const oscA = ctx.createOscillator();
     const oscB = ctx.createOscillator();
     if (wave) {
@@ -181,7 +190,7 @@ export class PianoEngine {
       oscB.type = 'sine';
     }
 
-    const detuneCents = 1.6 + registerNorm * 0.9;
+    const detuneCents = 0.25 + registerNorm * 0.15;
     oscA.frequency.setValueAtTime(freq, startTime);
     oscA.detune.setValueAtTime(-detuneCents, startTime);
     oscB.frequency.setValueAtTime(freq, startTime);
@@ -189,28 +198,27 @@ export class PianoEngine {
 
     const oscAGain = ctx.createGain();
     const oscBGain = ctx.createGain();
-    oscAGain.gain.setValueAtTime(0.54, startTime);
-    oscBGain.gain.setValueAtTime(0.46, startTime);
+    oscAGain.gain.setValueAtTime(0.5, startTime);
+    oscBGain.gain.setValueAtTime(0.5, startTime);
 
     oscA.connect(oscAGain);
     oscB.connect(oscBGain);
     oscAGain.connect(filter);
     oscBGain.connect(filter);
 
-    // Subtle stretched 2nd/3rd partial resonance for grand-piano string shimmer
+    // Exact pure harmonic octave reinforcement (2.0000x — zero sharp inharmonic pitch pull)
     const shimmerOsc = ctx.createOscillator();
     shimmerOsc.type = 'sine';
-    // Slight real-piano string inharmonicity (2.0014x fundamental)
-    const shimmerRatio = midi < 50 ? 3.0025 : 2.0014;
-    shimmerOsc.frequency.setValueAtTime(Math.min(12000, freq * shimmerRatio), startTime);
+    const shimmerRatio = midi < 48 ? 2.0 : 2.0;
+    shimmerOsc.frequency.setValueAtTime(Math.min(11000, freq * shimmerRatio), startTime);
 
     const shimmerGain = ctx.createGain();
-    const shimmerLevel = (0.14 + clampedVel * 0.1) * (1 - registerNorm * 0.35);
+    const shimmerLevel = (0.085 + clampedVel * 0.055) * (1 - registerNorm * 0.45);
     shimmerGain.gain.setValueAtTime(0.0001, startTime);
     shimmerGain.gain.linearRampToValueAtTime(shimmerLevel, startTime + 0.006);
     shimmerGain.gain.exponentialRampToValueAtTime(
       0.0001,
-      startTime + Math.min(baseSustain * 0.62, 0.95)
+      startTime + Math.min(baseSustain * 0.52, 0.72)
     );
 
     shimmerOsc.connect(shimmerGain);
@@ -280,16 +288,19 @@ export class PianoEngine {
     };
 
     const voiceRecord: ActiveVoice = {
+      midi,
+      isAccompaniment,
       stopAt,
-      fadeOut: (fadeNow: number) => {
+      fadeOut: (fadeNow: number, releaseSec = 0.04) => {
         if (cleanedUp) {
           return;
         }
         try {
-          voiceGain.gain.cancelScheduledValues(fadeNow);
-          voiceGain.gain.setValueAtTime(Math.max(0.0001, voiceGain.gain.value), fadeNow);
-          voiceGain.gain.exponentialRampToValueAtTime(0.0001, fadeNow + 0.03);
-          const quickStop = fadeNow + 0.04;
+          const safeFadeStart = Math.max(ctx.currentTime, fadeNow);
+          voiceGain.gain.cancelScheduledValues(safeFadeStart);
+          voiceGain.gain.setValueAtTime(Math.max(0.0001, voiceGain.gain.value), safeFadeStart);
+          voiceGain.gain.exponentialRampToValueAtTime(0.0001, safeFadeStart + releaseSec);
+          const quickStop = safeFadeStart + releaseSec + 0.015;
           oscA.stop(quickStop);
           oscB.stop(quickStop);
           shimmerOsc.stop(quickStop);
@@ -303,21 +314,52 @@ export class PianoEngine {
     oscA.onended = cleanup;
   }
 
-  public playNotes(notes: PianoNoteSpec[], volumeScale = 1): void {
+  public playNotes(notes: PianoNoteSpec[], volumeScale = 1, beatsPerSec = 2.5): void {
     if (this.muted || notes.length === 0) {
       return;
     }
 
+    const ctx = this.ensureContext();
+    const now = ctx ? ctx.currentTime : 0;
+    const safeBps = Math.max(0.5, beatsPerSec);
+
+    // Identify highest on-beat note (melody) and lowest note (bass root) for intelligent damper pedaling
+    let highestMidi = -Infinity;
+    let lowestMidi = Infinity;
+    for (let i = 0; i < notes.length; i++) {
+      if ((notes[i].delayBeats ?? 0) > 0.05) continue;
+      const m = this.pitchToMidi(notes[i].pitch);
+      if (m !== null) {
+        if (m > highestMidi) highestMidi = m;
+        if (m < lowestMidi) lowestMidi = m;
+      }
+    }
+
+    // Intelligent Harmonic Damper Pedal: when a new bass harmony arrives on a different root,
+    // smoothly lift/re-press the damper on older accompaniment voices so chords never clash!
+    if (notes.length > 1 && lowestMidi < 58 && ctx) {
+      const bassPc = lowestMidi % 12;
+      if (this.lastBassPitchClass !== null && bassPc !== this.lastBassPitchClass) {
+        this.dampAccompanimentVoices(now, 0.11);
+      }
+      this.lastBassPitchClass = bassPc;
+    }
+
     // Mild polyphony scaling so thick chords bloom warmly without saturating
-    const chordScale = notes.length > 3 ? 0.86 : notes.length > 1 ? 0.93 : 1;
+    const simultaneousCount = notes.filter((n) => (n.delayBeats ?? 0) <= 0.05).length;
+    const chordScale = simultaneousCount > 3 ? 0.86 : simultaneousCount > 1 ? 0.93 : 1;
     const totalScale = Math.max(0.1, Math.min(1.25, volumeScale * chordScale));
 
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i];
+      const m = this.pitchToMidi(note.pitch);
+      const isDelayedOrnament = (note.delayBeats ?? 0) > 0.05;
+      const isAcc = !isDelayedOrnament && simultaneousCount > 1 && m !== null && m < highestMidi;
       const vel = Math.min(1, (note.velocity ?? 0.78) * totalScale);
       const dur = note.duration ?? 1.65;
-      const delay = note.delay ?? 0;
-      this.playNote(note.pitch, vel, dur, delay);
+      const beatDelaySec = note.delayBeats ? note.delayBeats / safeBps : 0;
+      const delay = (note.delay ?? 0) + beatDelaySec;
+      this.playNote(note.pitch, vel, dur, delay, isAcc);
     }
   }
 
@@ -522,7 +564,7 @@ export class PianoEngine {
         if (this.previewSongId !== song.id) {
           return;
         }
-        this.playNotes(tile.notes, 0.92);
+        this.playNotes(tile.notes, 0.92, bps);
       }, delayMs);
 
       this.previewTimers.push(timerId);
@@ -615,10 +657,10 @@ export class PianoEngine {
     this.masterInput = masterInput;
     this.masterMuteGain = masterMuteGain;
 
-    // Pre-build piano harmonic PeriodicWaves & felt hammer transient buffer
-    this.bassWave = this.createPianoWave(ctx, [0, 1.0, 0.56, 0.34, 0.21, 0.13, 0.075, 0.038]);
-    this.midWave = this.createPianoWave(ctx, [0, 1.0, 0.44, 0.24, 0.12, 0.055, 0.022]);
-    this.trebleWave = this.createPianoWave(ctx, [0, 1.0, 0.32, 0.13, 0.045, 0.015]);
+    // Pre-build pure concert-grand harmonic PeriodicWaves (clean fundamental-dominant spectrum)
+    this.bassWave = this.createPianoWave(ctx, [0, 1.0, 0.48, 0.26, 0.14, 0.075, 0.035]);
+    this.midWave = this.createPianoWave(ctx, [0, 1.0, 0.36, 0.16, 0.07, 0.028]);
+    this.trebleWave = this.createPianoWave(ctx, [0, 1.0, 0.22, 0.075, 0.02]);
     this.hammerBuffer = this.createHammerNoiseBuffer(ctx);
 
     return ctx;
@@ -628,9 +670,8 @@ export class PianoEngine {
     const real = new Float32Array(harmonics.length);
     const imag = new Float32Array(harmonics.length);
     for (let i = 1; i < harmonics.length; i++) {
-      // Slight phase variation across partials adds acoustic warmth
       imag[i] = harmonics[i];
-      real[i] = i % 2 === 0 ? harmonics[i] * 0.08 : -harmonics[i] * 0.05;
+      real[i] = 0;
     }
     return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
   }
@@ -684,6 +725,24 @@ export class PianoEngine {
     }
 
     return buffer;
+  }
+
+  private dampSamePitchVoices(midi: number, now: number): void {
+    for (const voice of this.activeVoices) {
+      if (voice.midi === midi) {
+        voice.fadeOut(now, 0.045);
+        this.activeVoices.delete(voice);
+      }
+    }
+  }
+
+  private dampAccompanimentVoices(now: number, releaseSec: number): void {
+    for (const voice of this.activeVoices) {
+      if (voice.isAccompaniment && voice.midi < 64) {
+        voice.fadeOut(now, releaseSec);
+        this.activeVoices.delete(voice);
+      }
+    }
   }
 
   private enforceVoiceLimit(now: number): void {

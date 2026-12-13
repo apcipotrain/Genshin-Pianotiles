@@ -13,6 +13,7 @@ import {
   type RhythmSegmentationResult,
 } from './rhythmSegmenter';
 import { allocateChartLanes, DynamicLaneAllocator } from './laneAllocator';
+import { tuneChartHarmonies, type HarmonicTuningStats } from './harmonicTuner';
 import { deriveTempoModel, evaluateTempoAtProgress, type LiveTempoState } from './tempoEngine';
 
 export {
@@ -21,6 +22,7 @@ export {
   midiToPitch,
   allocateChartLanes,
   DynamicLaneAllocator,
+  tuneChartHarmonies,
   deriveTempoModel,
   evaluateTempoAtProgress,
 };
@@ -29,6 +31,7 @@ export type {
   RhythmSegmentOptions,
   SegmentedRhythmEvent,
   RhythmSegmentationResult,
+  HarmonicTuningStats,
   LiveTempoState,
 };
 
@@ -51,7 +54,8 @@ export function generatePianoTilesChart(
   options: RhythmSegmentOptions & { bpm?: number } = {}
 ): GeneratedChartOutput {
   const seg = segmentMusicRhythm(rawEvents, options);
-  const { tiles, laneProfiles } = allocateChartLanes(seg.events);
+  const { tiles: rawTiles, laneProfiles } = allocateChartLanes(seg.events);
+  const { tiles } = tuneChartHarmonies(rawTiles);
 
   let shortTileCount = 0;
   let longTileCount = 0;

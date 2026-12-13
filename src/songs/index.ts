@@ -1,13 +1,11 @@
 import type { PlaylistId, SongDefinition } from '../types/game';
 import { deriveTempoModel } from '../algorithms';
 import { PLAYLISTS, getPlaylistById } from './playlists';
-import { riverFlowsInYou } from './riverFlowsInYou';
-import { PURE_MUSIC_EXTRA_SONGS } from './pureMusicSongs';
-import { PURE_MUSIC_WAVE2_SONGS } from './pureMusicWave2';
+import { PURE_MUSIC_SONGS } from './pureMusicPlaylist';
 import { GENSHIN_SONGS } from './genshinSongs';
 import { GENSHIN_WAVE2_SONGS } from './genshinWave2';
 
-export { PLAYLISTS, getPlaylistById, riverFlowsInYou };
+export { PLAYLISTS, getPlaylistById, PURE_MUSIC_SONGS };
 
 const DIFFICULTY_WEIGHT: Record<SongDefinition['difficulty'], number> = {
   easy: 0,
@@ -15,7 +13,7 @@ const DIFFICULTY_WEIGHT: Record<SongDefinition['difficulty'], number> = {
   hard: 2,
 };
 
-function buildOrderedPlaylist(rawSongs: SongDefinition[]): SongDefinition[] {
+function buildOrderedGenshinPlaylist(rawSongs: SongDefinition[]): SongDefinition[] {
   const enriched = rawSongs.map((song) => {
     const tempoModel = deriveTempoModel(song.bpm, song.rhythmReport);
     const invGrid = tempoModel.gridUnit > 0 ? 1 / tempoModel.gridUnit : 1;
@@ -30,7 +28,6 @@ function buildOrderedPlaylist(rawSongs: SongDefinition[]): SongDefinition[] {
     };
   });
 
-  // Order levels naturally from gentle/lyrical to brisk/virtuoso by musical difficulty & tempo
   enriched.sort((a, b) => {
     const diffDelta = DIFFICULTY_WEIGHT[a.difficulty] - DIFFICULTY_WEIGHT[b.difficulty];
     if (diffDelta !== 0) return diffDelta;
@@ -46,19 +43,13 @@ function buildOrderedPlaylist(rawSongs: SongDefinition[]): SongDefinition[] {
   }));
 }
 
-const PURE_MUSIC_PLAYLIST_SONGS = buildOrderedPlaylist([
-  riverFlowsInYou,
-  ...PURE_MUSIC_EXTRA_SONGS,
-  ...PURE_MUSIC_WAVE2_SONGS,
-]);
-
-const GENSHIN_PLAYLIST_SONGS = buildOrderedPlaylist([
+const GENSHIN_PLAYLIST_SONGS = buildOrderedGenshinPlaylist([
   ...GENSHIN_SONGS,
   ...GENSHIN_WAVE2_SONGS,
 ]);
 
 export const SONGS: SongDefinition[] = [
-  ...PURE_MUSIC_PLAYLIST_SONGS,
+  ...PURE_MUSIC_SONGS,
   ...GENSHIN_PLAYLIST_SONGS,
 ];
 

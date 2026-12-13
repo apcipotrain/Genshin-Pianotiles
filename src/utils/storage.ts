@@ -1,10 +1,11 @@
-import type { KeyBindings, SongRecord, SpeedTestRecord } from '../types/game';
+import type { AudioMode, KeyBindings, SongRecord, SpeedTestRecord } from '../types/game';
 import { DEFAULT_SKIN_ID, getSkinTheme, type SkinId } from '../theme/skins';
 
 const STORAGE_KEY = 'piano_tiles_2_records_v1';
 const SPEED_TEST_STORAGE_KEY = 'piano_tiles_2_speed_test_v1';
 const KEY_BINDINGS_STORAGE_KEY = 'piano_tiles_2_key_bindings_v1';
 const SKIN_STORAGE_KEY = 'piano_tiles_2_skin_v1';
+const AUDIO_MODE_STORAGE_KEY = 'piano_tiles_2_audio_mode_v1';
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = ['KeyD', 'KeyF', 'KeyJ', 'KeyK'];
 
@@ -174,6 +175,26 @@ export function loadSkinId(): SkinId {
 export function saveSkinId(skinId: SkinId): void {
   try {
     localStorage.setItem(SKIN_STORAGE_KEY, skinId);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadAudioMode(): AudioMode {
+  try {
+    const raw = localStorage.getItem(AUDIO_MODE_STORAGE_KEY);
+    if (raw === 'piano' || raw === 'original') {
+      return raw;
+    }
+    return 'original';
+  } catch {
+    return 'original';
+  }
+}
+
+export function saveAudioMode(mode: AudioMode): void {
+  try {
+    localStorage.setItem(AUDIO_MODE_STORAGE_KEY, mode);
   } catch {
     // Ignore
   }

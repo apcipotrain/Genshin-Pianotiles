@@ -9,6 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AudioMode,
   GameMode,
   KeyBindings,
   PlaylistDefinition,
@@ -19,6 +20,7 @@ import type {
 } from '../types/game';
 import type { SkinTheme } from '../theme/skins';
 import { pianoEngine } from '../audio/pianoEngine';
+import { originalAudioEngine } from '../audio/originalAudioEngine';
 import { getSpeedRankLabel } from '../utils/storage';
 
 interface SongSelectScreenProps {
@@ -30,7 +32,9 @@ interface SongSelectScreenProps {
   speedTestRecord: SpeedTestRecord;
   keyBindings: KeyBindings;
   activeSkin: SkinTheme;
+  audioMode: AudioMode;
   muted: boolean;
+  keyboardDisabled?: boolean;
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onStartSong: (song: SongDefinition, mode: GameMode) => void;
@@ -143,6 +147,17 @@ function getCardSubtitle(song: SongDefinition): string {
   return song.subtitle || song.artist;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'SELECT' ||
+    tag === 'TEXTAREA' ||
+    target.isContentEditable
+  );
+}
+
 export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
   playlists,
   activePlaylistId,
@@ -151,12 +166,15 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
   records,
   speedTestRecord,
   activeSkin,
+  audioMode,
   muted,
+  keyboardDisabled = false,
   onToggleMute,
   onOpenSettings,
   onStartSong,
 }) => {
   const [bottomTab, setBottomTab] = useState<BottomTab>('music');
+  const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [previewingSongId, setPreviewingSongId] = useState<string | null>(null);
   const [challengePlaylistId, setChallengePlaylistId] =
     useState<PlaylistId>(activePlaylistId);
@@ -165,10 +183,14 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
   );
 
   const songListRef = useRef<HTMLElement | null>(null);
+  const cardRefs = useRef<Array<HTMLElement | null>>([]);
+  const previewRequestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
+      previewRequestSeqRef.current += 1;
       pianoEngine.stopPreview();
+      originalAudioEngine.stopPreview();
     };
   }, []);
 
@@ -176,6 +198,16 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
     () => songs.filter((song) => song.playlistId === activePlaylistId),
     [songs, activePlaylistId]
   );
+
+  useEffect(() => {
+    setFocusedIndex(0);
+    cardRefs.current = [];
+  }, [activePlaylistId]);
+
+  const safeFocusedIndex =
+    filteredSongs.length > 0
+      ? Math.max(0, Math.min(focusedIndex, filteredSongs.length - 1))
+      : 0;
 
   const challengePlaylistSongs = useMemo(
     () => songs.filter((song) => song.playlistId === challengePlaylistId),
@@ -210,8 +242,10 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
       : null;
 
   const stopPreviewIfActive = () => {
+    previewRequestSeqRef.current += 1;
+    pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
     if (previewingSongId !== null) {
-      pianoEngine.stopPreview();
       setPreviewingSongId(null);
     }
   };
@@ -250,16 +284,43 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
 
   const handleTogglePreview = (song: SongDefinition) => {
     pianoEngine.unlock();
-    if (previewingSongId === song.id || pianoEngine.isPreviewingSong(song.id)) {
-      pianoEngine.stopPreview();
-      setPreviewingSongId(null);
+    const isAlreadyPreviewing =
+      previewingSongId === song.id ||
+      pianoEngine.isPreviewingSong(song.id) ||
+      originalAudioEngine.isPreviewingSong(song.id);
+
+    if (isAlreadyPreviewing) {
+      stopPreviewIfActive();
       return;
     }
 
+    const reqSeq = ++previewRequestSeqRef.current;
+    pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
     setPreviewingSongId(song.id);
-    pianoEngine.startPreview(song, () => {
-      setPreviewingSongId((current) => (current === song.id ? null : current));
-    });
+
+    const onEnd = () => {
+      if (previewRequestSeqRef.current === reqSeq) {
+        setPreviewingSongId((current) => (current === song.id ? null : current));
+      }
+    };
+
+    if (audioMode === 'original') {
+      void originalAudioEngine.startPreview(song.id, onEnd, song.audioUrl).then((started) => {
+        if (previewRequestSeqRef.current !== reqSeq) {
+          if (started) {
+            originalAudioEngine.stopPreview();
+          }
+          return;
+        }
+        if (!started) {
+          pianoEngine.startPreview(song, onEnd);
+        }
+      });
+      return;
+    }
+
+    pianoEngine.startPreview(song, onEnd);
   };
 
   const handleLaunchSong = (song: SongDefinition, mode: GameMode) => {
@@ -271,6 +332,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
 
   const handleOpenSettingsClick = () => {
     pianoEngine.unlock();
+    stopPreviewIfActive();
     pianoEngine.playUiClick();
     onOpenSettings();
   };
@@ -282,6 +344,219 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
     }
     onToggleMute();
   };
+
+  // Keep latest state & handlers accessible to global desktop keyboard listener
+  const keyboardStateRef = useRef({
+    bottomTab,
+    safeFocusedIndex,
+    filteredSongs,
+    playlists,
+    activePlaylistId,
+    challengePlaylistId,
+    challengePlaylistSongs,
+    selectedChallengeSong,
+    handleSwitchPlaylist,
+    handleSwitchChallengePlaylist,
+    handleSwitchBottomTab,
+    handleTogglePreview,
+    handleLaunchSong,
+    handleOpenSettingsClick,
+    handleMuteClick,
+    stopPreviewIfActive,
+  });
+  keyboardStateRef.current = {
+    bottomTab,
+    safeFocusedIndex,
+    filteredSongs,
+    playlists,
+    activePlaylistId,
+    challengePlaylistId,
+    challengePlaylistSongs,
+    selectedChallengeSong,
+    handleSwitchPlaylist,
+    handleSwitchChallengePlaylist,
+    handleSwitchBottomTab,
+    handleTogglePreview,
+    handleLaunchSong,
+    handleOpenSettingsClick,
+    handleMuteClick,
+    stopPreviewIfActive,
+  };
+
+  useEffect(() => {
+    if (keyboardDisabled) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) {
+        return;
+      }
+
+      const state = keyboardStateRef.current;
+
+      // Vertical navigation: ArrowDown / KeyS and ArrowUp / KeyW
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        if (state.bottomTab === 'music' && state.filteredSongs.length > 0) {
+          e.preventDefault();
+          const nextIdx = (state.safeFocusedIndex + 1) % state.filteredSongs.length;
+          setFocusedIndex(nextIdx);
+          cardRefs.current[nextIdx]?.scrollIntoView({
+            block: 'nearest',
+            behavior: e.repeat ? 'auto' : 'smooth',
+          });
+          return;
+        }
+        if (
+          state.bottomTab === 'challenge' &&
+          state.challengePlaylistSongs.length > 0 &&
+          state.selectedChallengeSong
+        ) {
+          e.preventDefault();
+          const curIdx = state.challengePlaylistSongs.findIndex(
+            (s) => s.id === state.selectedChallengeSong?.id
+          );
+          const nextIdx =
+            ((curIdx >= 0 ? curIdx : 0) + 1) % state.challengePlaylistSongs.length;
+          state.stopPreviewIfActive();
+          setChallengeSongId(state.challengePlaylistSongs[nextIdx].id);
+          return;
+        }
+      }
+
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        if (state.bottomTab === 'music' && state.filteredSongs.length > 0) {
+          e.preventDefault();
+          const nextIdx =
+            (state.safeFocusedIndex - 1 + state.filteredSongs.length) %
+            state.filteredSongs.length;
+          setFocusedIndex(nextIdx);
+          cardRefs.current[nextIdx]?.scrollIntoView({
+            block: 'nearest',
+            behavior: e.repeat ? 'auto' : 'smooth',
+          });
+          return;
+        }
+        if (
+          state.bottomTab === 'challenge' &&
+          state.challengePlaylistSongs.length > 0 &&
+          state.selectedChallengeSong
+        ) {
+          e.preventDefault();
+          const curIdx = state.challengePlaylistSongs.findIndex(
+            (s) => s.id === state.selectedChallengeSong?.id
+          );
+          const nextIdx =
+            ((curIdx >= 0 ? curIdx : 0) - 1 + state.challengePlaylistSongs.length) %
+            state.challengePlaylistSongs.length;
+          state.stopPreviewIfActive();
+          setChallengeSongId(state.challengePlaylistSongs[nextIdx].id);
+          return;
+        }
+      }
+
+      if (e.repeat) return;
+
+      // Playlist switching: ArrowLeft / ArrowRight / Tab
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Tab') {
+        if (state.playlists.length > 1) {
+          const dir =
+            e.code === 'ArrowLeft' || (e.code === 'Tab' && e.shiftKey) ? -1 : 1;
+          if (state.bottomTab === 'music') {
+            e.preventDefault();
+            const curIdx = state.playlists.findIndex(
+              (p) => p.id === state.activePlaylistId
+            );
+            const nextPlaylist =
+              state.playlists[
+                ((curIdx >= 0 ? curIdx : 0) + dir + state.playlists.length) %
+                  state.playlists.length
+              ];
+            if (nextPlaylist) {
+              state.handleSwitchPlaylist(nextPlaylist.id);
+            }
+            return;
+          }
+          if (state.bottomTab === 'challenge') {
+            e.preventDefault();
+            const curIdx = state.playlists.findIndex(
+              (p) => p.id === state.challengePlaylistId
+            );
+            const nextPlaylist =
+              state.playlists[
+                ((curIdx >= 0 ? curIdx : 0) + dir + state.playlists.length) %
+                  state.playlists.length
+              ];
+            if (nextPlaylist) {
+              state.handleSwitchChallengePlaylist(nextPlaylist.id);
+            }
+            return;
+          }
+        }
+      }
+
+      // Launch focused song or speed test: Enter
+      if (e.code === 'Enter') {
+        if (state.bottomTab === 'music') {
+          const focusedSong = state.filteredSongs[state.safeFocusedIndex];
+          if (focusedSong) {
+            e.preventDefault();
+            state.handleLaunchSong(focusedSong, 'normal');
+          }
+          return;
+        }
+        if (state.bottomTab === 'challenge' && state.selectedChallengeSong) {
+          e.preventDefault();
+          state.handleLaunchSong(state.selectedChallengeSong, 'speed_test');
+          return;
+        }
+      }
+
+      // Toggle melody preview: KeyP / Space
+      if (e.code === 'KeyP' || e.code === 'Space') {
+        if (state.bottomTab === 'music') {
+          const focusedSong = state.filteredSongs[state.safeFocusedIndex];
+          if (focusedSong) {
+            e.preventDefault();
+            state.handleTogglePreview(focusedSong);
+          }
+          return;
+        }
+        if (state.bottomTab === 'challenge' && state.selectedChallengeSong) {
+          e.preventDefault();
+          state.handleTogglePreview(state.selectedChallengeSong);
+          return;
+        }
+      }
+
+      // Bottom navigation shortcuts: Digit1 / Digit2 / Digit3
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        state.handleSwitchBottomTab('music');
+        return;
+      }
+      if (e.code === 'Digit2') {
+        e.preventDefault();
+        state.handleSwitchBottomTab('challenge');
+        return;
+      }
+      if (e.code === 'Digit3') {
+        e.preventDefault();
+        state.handleOpenSettingsClick();
+        return;
+      }
+
+      // Mute toggle: KeyM
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        state.handleMuteClick();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [keyboardDisabled]);
 
   return (
     <div className="select-screen">
@@ -326,7 +601,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
             className="top-mute-btn"
             onClick={handleMuteClick}
             aria-label={muted ? '开启声音' : '静音'}
-            title={muted ? '开启声音' : '静音'}
+            title={muted ? '开启声音 (M)' : '静音 (M)'}
           >
             {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
           </button>
@@ -360,22 +635,36 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
             const rec = records[song.id];
             const stars = rec?.stars ?? 0;
             const crowns = rec?.crowns ?? 0;
-            const hasProgress = stars > 0 || crowns > 0 || (rec?.playCount ?? 0) > 0;
-            const showCrowns = stars >= 3 || crowns > 0;
+            const isThreeStarCleared = stars >= 3 || crowns > 0;
+            const showCrowns = isThreeStarCleared;
             const isPreviewing = previewingSongId === song.id;
+            const isFocused = idx === safeFocusedIndex;
             const levelNum = song.levelNumber ?? idx + 1;
 
             return (
-              <article key={song.id} className="song-card">
-                {/* Left Colored Level Square Badge */}
+              <article
+                key={song.id}
+                ref={(el) => {
+                  cardRefs.current[idx] = el;
+                }}
+                onClick={() => setFocusedIndex(idx)}
+                className={[
+                  'song-card',
+                  isThreeStarCleared ? 'song-card--gold' : '',
+                  isFocused ? 'song-card--focused' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                {/* Left Colored Level Square Badge (turns gold ONLY once 3★ is achieved) */}
                 <div
                   className={`song-badge ${
-                    hasProgress ? 'song-badge--gold' : 'song-badge--pastel'
+                    isThreeStarCleared ? 'song-badge--gold' : 'song-badge--pastel'
                   }`}
                   aria-label={`第 ${levelNum} 关`}
                 >
                   <span className="song-badge-num">{levelNum}</span>
-                  <BadgeWatermark isGold={hasProgress} />
+                  <BadgeWatermark isGold={isThreeStarCleared} />
                 </div>
 
                 {/* Center Title, Subtitle & Clean 3-Emblem Row */}
@@ -417,7 +706,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
                     aria-label={
                       isPreviewing ? `停止试听 ${song.title}` : `试听 ${song.title}`
                     }
-                    title={isPreviewing ? '停止试听' : '试听旋律'}
+                    title={isPreviewing ? '停止试听 (P / Space)' : '试听旋律 (P / Space)'}
                   >
                     {isPreviewing ? (
                       <span className="eq-bars eq-bars--mini" aria-hidden="true">
@@ -585,6 +874,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
           }`}
           onClick={() => handleSwitchBottomTab('music')}
           aria-current={bottomTab === 'music' ? 'page' : undefined}
+          title="音乐 (1)"
         >
           <span className="bottom-nav-icon" aria-hidden="true">
             <Music size={20} strokeWidth={2.2} />
@@ -599,6 +889,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
           }`}
           onClick={() => handleSwitchBottomTab('challenge')}
           aria-current={bottomTab === 'challenge' ? 'page' : undefined}
+          title="挑战 (2)"
         >
           <span className="bottom-nav-icon" aria-hidden="true">
             <Trophy size={20} strokeWidth={2.2} />
@@ -610,7 +901,7 @@ export const SongSelectScreen: React.FC<SongSelectScreenProps> = ({
           type="button"
           className="bottom-nav-item"
           onClick={handleOpenSettingsClick}
-          title={`皮肤与键位设置（当前：${activeSkin.name}）`}
+          title={`皮肤与键位设置（当前：${activeSkin.name}）(3)`}
         >
           <span className="bottom-nav-icon bottom-nav-icon--settings" aria-hidden="true">
             <Settings size={20} strokeWidth={2.2} />

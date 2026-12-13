@@ -9,7 +9,7 @@ import { midiToPitch, type SegmentedRhythmEvent } from './rhythmSegmenter';
  * 为切分后的音块分配四条轨道（0..3），遵循钢琴块 2 经典手感准则：
  * 1. 相邻异轨原则：当前音块轨道必须与上一拍音块轨道不同 (`lane !== prevLane`)；
  * 2. 长块锁轨防重叠：任一轨道在 `laneBusyUntil[lane]` 释放前绝不分配新块；
- * 3. 双键自然配对：双键和弦从 6 种合法双轨组合中随机挑选，避开上一拍轨道并防重复组合；
+ * 3. 双键自然配对：同拍双键和弦严格仅分配 1+3 轨 ([0, 2]) 或 2+4 轨 ([1, 3])，避开上一拍轨道并防重复组合；
  * 4. 循环首尾安全：确保最后一拍音块轨道不与下一轮首块轨道碰撞或连击。
  *
  * 提供两种运行形态：
@@ -18,13 +18,10 @@ import { midiToPitch, type SegmentedRhythmEvent } from './rhythmSegmenter';
  */
 
 const ALL_LANES: readonly LaneIndex[] = [0, 1, 2, 3];
+/** Simultaneous double tiles are strictly restricted to 1+3 ([0, 2]) or 2+4 ([1, 3]) */
 const ALL_DOUBLE_PAIRS: ReadonlyArray<readonly [LaneIndex, LaneIndex]> = [
-  [0, 1],
   [0, 2],
-  [0, 3],
-  [1, 2],
   [1, 3],
-  [2, 3],
 ];
 const LANE_ROLE_LABELS: readonly [string, string, string, string] = [
   '轨道 1',
@@ -231,10 +228,12 @@ export function allocateChartLanes(events: SegmentedRhythmEvent[]): {
  */
 export class DynamicLaneAllocator {
   private lastAssignedLanes: LaneIndex[] = [];
+  private lastDoublePair: readonly [LaneIndex, LaneIndex] | null = null;
   private laneBusyUntilBeat: [number, number, number, number] = [-999, -999, -999, -999];
 
   public reset(): void {
     this.lastAssignedLanes = [];
+    this.lastDoublePair = null;
     this.laneBusyUntilBeat = [-999, -999, -999, -999];
   }
 
@@ -268,6 +267,37 @@ export class DynamicLaneAllocator {
             : ALL_LANES.filter((l) => !this.lastAssignedLanes.includes(l));
       const finalPool = pool.length > 0 ? pool : [...ALL_LANES];
       chosen.push(finalPool[Math.floor(Math.random() * finalPool.length)]);
+    } else if (count === 2) {
+      // Strictly enforce 1+3 ([0, 2]) or 2+4 ([1, 3]) for simultaneous double tiles
+      let validPairs = ALL_DOUBLE_PAIRS.filter(
+        ([l1, l2]) =>
+          worldBeat >= this.laneBusyUntilBeat[l1] - 1e-4 &&
+          worldBeat >= this.laneBusyUntilBeat[l2] - 1e-4
+      );
+      if (validPairs.length === 0) {
+        validPairs = [...ALL_DOUBLE_PAIRS];
+      }
+
+      let preferredPairs = validPairs.filter(
+        (pair) =>
+          !isSamePair(pair, this.lastDoublePair) &&
+          !this.lastAssignedLanes.includes(pair[0]) &&
+          !this.lastAssignedLanes.includes(pair[1])
+      );
+      if (preferredPairs.length === 0) {
+        preferredPairs = validPairs.filter(
+          (pair) =>
+            !this.lastAssignedLanes.includes(pair[0]) &&
+            !this.lastAssignedLanes.includes(pair[1])
+        );
+      }
+      if (preferredPairs.length === 0) {
+        preferredPairs = validPairs.filter((pair) => !isSamePair(pair, this.lastDoublePair));
+      }
+      const pairPool = preferredPairs.length > 0 ? preferredPairs : validPairs;
+      const pickedPair = pairPool[Math.floor(Math.random() * pairPool.length)];
+      chosen.push(pickedPair[0], pickedPair[1]);
+      this.lastDoublePair = pickedPair;
     } else {
       const shuffledPreferred = shuffle(preferredLanes);
       for (let i = 0; i < shuffledPreferred.length && chosen.length < count; i++) {
@@ -294,7 +324,7 @@ export class DynamicLaneAllocator {
     for (let i = 0; i < chosen.length; i++) {
       const lane = chosen[i];
       const spec = groupSpecs[i];
-      const dur = Math.max(1.0, spec.durationBeats);
+      const dur = Math.max(0.5, spec.durationBeats);
       this.laneBusyUntilBeat[lane] = worldBeat + dur;
     }
 

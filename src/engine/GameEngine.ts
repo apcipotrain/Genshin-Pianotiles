@@ -1,4 +1,5 @@
 import { pianoEngine } from '../audio/pianoEngine';
+import { originalAudioEngine } from '../audio/originalAudioEngine';
 import {
   deriveTempoModel,
   DynamicLaneAllocator,
@@ -7,6 +8,7 @@ import {
 import { DEFAULT_SKIN_ID, getSkinTheme, type SkinTheme } from '../theme/skins';
 import type {
   ActiveTile,
+  AudioMode,
   ChartTileSpec,
   GameMode,
   GamePhase,
@@ -69,6 +71,10 @@ function easeOutCubic(t: number): number {
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly songId: string;
+  private readonly audioUrl?: string;
+  private readonly chartBeatsPerSec?: number;
+  private readonly audioMode: AudioMode;
   private readonly tempoModel: TempoModel;
   private readonly holdTickBeats: number;
   private readonly mode: GameMode;
@@ -78,6 +84,9 @@ export class GameEngine {
   private readonly callbacks: GameEngineCallbacks;
   private readonly renderer: PianoTilesRenderer;
   private readonly laneAllocator = new DynamicLaneAllocator();
+
+  private usingOriginalAudio = false;
+  private originalAudioPrepareStarted = false;
 
   private width = 390;
   private height = 760;
@@ -129,7 +138,8 @@ export class GameEngine {
     song: SongDefinition,
     callbacks: GameEngineCallbacks,
     mode: GameMode = 'normal',
-    skin: SkinTheme = getSkinTheme(DEFAULT_SKIN_ID)
+    skin: SkinTheme = getSkinTheme(DEFAULT_SKIN_ID),
+    audioMode: AudioMode = 'piano'
   ) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
@@ -138,7 +148,13 @@ export class GameEngine {
 
     this.canvas = canvas;
     this.ctx = context;
-    this.tempoModel = song.tempoModel ?? deriveTempoModel(song.bpm, song.rhythmReport);
+    this.songId = song.id;
+    this.audioUrl = song.audioUrl;
+    this.chartBeatsPerSec = song.chartBeatsPerSec;
+    this.audioMode = audioMode;
+    this.tempoModel =
+      song.tempoModel ??
+      deriveTempoModel(song.bpm, song.rhythmReport, song.chartBeatsPerSec);
     this.holdTickBeats = this.tempoModel.gridUnit < 0.75 ? 1.0 : 0.5;
     this.mode = mode;
     this.callbacks = callbacks;
@@ -154,12 +170,20 @@ export class GameEngine {
 
     this.initDimensionsFromCanvas();
     this.resetRunState();
+    this.prepareOriginalAudio();
   }
 
   public start(): void {
     if (this.destroyed) return;
     this.initDimensionsFromCanvas();
     this.resetRunState();
+    if (
+      this.audioMode === 'original' &&
+      !this.usingOriginalAudio &&
+      !this.originalAudioPrepareStarted
+    ) {
+      this.prepareOriginalAudio();
+    }
     this.emitHud(true, performance.now());
     this.ensureLoopRunning();
   }
@@ -190,6 +214,9 @@ export class GameEngine {
     if (this.phase !== 'playing' || this.failState !== null) return;
 
     this.phase = 'paused';
+    if (this.usingOriginalAudio) {
+      originalAudioEngine.pause();
+    }
     this.releaseAllHolds(performance.now());
     this.pressedKeys.clear();
     this.emitHud(true, performance.now());
@@ -200,6 +227,9 @@ export class GameEngine {
     if (this.phase !== 'paused') return;
 
     this.phase = 'playing';
+    if (this.usingOriginalAudio) {
+      originalAudioEngine.resume();
+    }
     this.lastFrameTime = performance.now();
     this.emitHud(true, this.lastFrameTime);
     this.ensureLoopRunning();
@@ -207,13 +237,18 @@ export class GameEngine {
 
   public restart(): void {
     if (this.destroyed) return;
+    originalAudioEngine.stop();
     this.resetRunState();
+    if (this.audioMode === 'original' && !this.usingOriginalAudio) {
+      this.prepareOriginalAudio();
+    }
     this.emitHud(true, performance.now());
     this.ensureLoopRunning();
   }
 
   public destroy(): void {
     this.destroyed = true;
+    originalAudioEngine.stop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -343,8 +378,32 @@ export class GameEngine {
       tilesHit: this.tilesHit,
       shortTilesHit: this.shortTilesHit,
       longTilesHit: this.longTilesHit,
+      audioMode: this.audioMode,
+      usingOriginalAudio: this.usingOriginalAudio,
       failReason: this.failReason,
     };
+  }
+
+  private prepareOriginalAudio(): void {
+    if (this.audioMode !== 'original') {
+      this.usingOriginalAudio = false;
+      this.originalAudioPrepareStarted = false;
+      return;
+    }
+
+    if (originalAudioEngine.isReadyForSong(this.songId)) {
+      this.usingOriginalAudio = true;
+      this.originalAudioPrepareStarted = true;
+      return;
+    }
+
+    this.originalAudioPrepareStarted = true;
+    void originalAudioEngine.prepareSong(this.songId, this.audioUrl).then((ok) => {
+      if (!this.destroyed && this.phase === 'ready') {
+        this.usingOriginalAudio = ok;
+        this.emitHud(true, performance.now());
+      }
+    });
   }
 
   private getLiveTilesPerSecond(): number {
@@ -364,7 +423,8 @@ export class GameEngine {
   }
 
   private resetRunState(): void {
-    const startEffectiveTps = this.tempoModel.naturalNotesPerSec;
+    const startMult = this.tempoModel.startMultiplier;
+    const startEffectiveTps = this.tempoModel.naturalNotesPerSec * startMult;
 
     this.phase = 'ready';
     this.currentBeat = this.initialBeat;
@@ -375,8 +435,8 @@ export class GameEngine {
     this.crowns = 0;
     this.tier = this.mode === 'speed_test' ? 'endless' : 'stars';
     this.tierProgress = 0;
-    this.speedMultiplier = 1.0;
-    this.currentGridBps = this.tempoModel.naturalGridBps;
+    this.speedMultiplier = startMult;
+    this.currentGridBps = this.tempoModel.naturalGridBps * startMult;
     this.currentEffectiveNotesPerSec = startEffectiveTps;
     this.peakTilesPerSecond = 0;
     this.loopCount = 0;
@@ -453,6 +513,21 @@ export class GameEngine {
       const dtBeats = gridScrollSpeed * dtSec;
 
       this.currentBeat += dtBeats;
+
+      // Soft audio-clock phase-lock for real audio-extracted charts so falling tiles
+      // stay millisecond-locked to the real MP3 audio across tempo ramps & loops!
+      if (this.usingOriginalAudio && this.chartBeatsPerSec && this.chartBeatsPerSec > 0) {
+        const audioSec = originalAudioEngine.getCurrentTime();
+        if (audioSec !== null && audioSec > 0.08) {
+          const beatInLoop = this.currentBeat - this.loopCount * this.totalBeats;
+          const targetBeatInLoop = audioSec * this.chartBeatsPerSec;
+          const drift = targetBeatInLoop - beatInLoop;
+          // Gently correct drift when safely inside the song body (away from loop wrap seam)
+          if (Math.abs(drift) > 0.1 && Math.abs(drift) < 2.5) {
+            this.currentBeat += drift * 0.18;
+          }
+        }
+      }
 
       this.updateProgression(now);
 
@@ -662,6 +737,22 @@ export class GameEngine {
 
     void pianoEngine.unlock().catch(() => undefined);
 
+    if (
+      this.audioMode === 'original' &&
+      (this.usingOriginalAudio || originalAudioEngine.isReadyForSong(this.songId))
+    ) {
+      this.usingOriginalAudio = true;
+      // Lock Pass 1 of Original Audio to exact 1.00x studio pitch (no WSOLA stretch warble!)
+      this.speedMultiplier = 1.0;
+      this.currentGridBps = this.tempoModel.naturalGridBps;
+      this.currentEffectiveNotesPerSec = this.tempoModel.naturalNotesPerSec;
+      const startOffsetSec =
+        this.chartBeatsPerSec && this.chartBeatsPerSec > 0
+          ? this.initialBeat / this.chartBeatsPerSec
+          : 0;
+      originalAudioEngine.startPlayback(1.0, startOffsetSec);
+    }
+
     this.phase = 'playing';
     this.lastFrameTime = now;
     this.peakTilesPerSecond = Math.max(this.peakTilesPerSecond, this.getLiveTilesPerSecond());
@@ -763,8 +854,11 @@ export class GameEngine {
     const { topY, bottomY } = this.getTileBoundsY(tile);
     const effectY = clamp(tapY, topY + 12, bottomY - 12);
 
-    // Musical audio playback (high-fidelity piano notes attached to the tile)
-    pianoEngine.playNotes(tile.notes);
+    // Musical audio playback: pure uninterrupted original track when active,
+    // otherwise live-tempo-synced concert-grand piano synthesis
+    if (!(this.audioMode === 'original' && this.usingOriginalAudio)) {
+      pianoEngine.playNotes(tile.notes, 1, this.currentGridBps);
+    }
 
     // Scoring & combo (authentic Piano Tiles 2: +1 per tile, +1 per hold segment)
     this.score += 1;
@@ -913,9 +1007,13 @@ export class GameEngine {
   private updateProgression(now: number): void {
     if (this.mode === 'speed_test') {
       this.updateSpeedTestProgression(now);
-      return;
+    } else {
+      this.updateNormalProgression(now);
     }
-    this.updateNormalProgression(now);
+
+    if (this.usingOriginalAudio) {
+      originalAudioEngine.setPlaybackRate(this.speedMultiplier);
+    }
   }
 
   private updateNormalProgression(now: number): void {
@@ -926,88 +1024,80 @@ export class GameEngine {
 
     this.loopCount = newLoopCount;
 
-    // Rhythm-derived musical tempo progression (no hardcoded per-song speed overrides)
-    const liveTempo = evaluateTempoAtProgress(this.tempoModel, u);
-    this.speedMultiplier = liveTempo.multiplier;
-    this.currentGridBps = liveTempo.gridBps;
-    this.currentEffectiveNotesPerSec = liveTempo.effectiveNotesPerSec;
+    // Original MP3 audio mode uses stepped per-pass playback rates starting at exact 1.00x
+    // so Pass 1 has ZERO browser time-stretching pitch warble!
+    if (this.usingOriginalAudio) {
+      const targetMult =
+        newLoopCount === 0
+          ? 1.0
+          : newLoopCount === 1
+            ? 1.12
+            : newLoopCount === 2
+              ? 1.24
+              : Math.min(2.0, 1.24 + (newLoopCount - 2) * 0.1);
+      this.speedMultiplier = targetMult;
+      this.currentGridBps = this.tempoModel.naturalGridBps * targetMult;
+      this.currentEffectiveNotesPerSec = this.tempoModel.naturalNotesPerSec * targetMult;
+    } else {
+      const liveTempo = evaluateTempoAtProgress(this.tempoModel, u);
+      this.speedMultiplier = liveTempo.multiplier;
+      this.currentGridBps = liveTempo.gridBps;
+      this.currentEffectiveNotesPerSec = liveTempo.effectiveNotesPerSec;
+    }
 
-    const liveBps = liveTempo.effectiveNotesPerSec;
     let milestoneTriggered = false;
 
     if (u < 1) {
-      // Stage 1: 三星闯关 (Pass 1 — natural song rhythm)
+      // 第 1 遍 (0 -> 3★): 1★@1/3, 2★@2/3, 3★@1.0
       this.tier = 'stars';
       this.tierProgress = loopFrac;
 
       if (this.stars < 1 && loopFrac >= 1 / 3) {
         this.stars = 1;
         milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(false);
         triggerMilestoneHaptic();
-        this.renderer.spawnMilestoneBanner(
-          '★ 一星达成',
-          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
-          false,
-          now
-        );
       } else if (this.stars < 2 && loopFrac >= 2 / 3) {
         this.stars = 2;
         milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(false);
         triggerMilestoneHaptic();
-        this.renderer.spawnMilestoneBanner(
-          '★★ 二星达成',
-          `${liveTempo.multiplier.toFixed(2)}× · 冲刺三星`,
-          false,
-          now
-        );
       }
-    } else if (u < 4) {
-      // Stage 2: 三冠挑战 (Pass 2 - 4)
+    } else if (u < 2) {
+      // 第 2 遍 (0 -> 2♛): 第一冠的点和第一星的点完全一致 (u = 1 + 1/3)，弹完第 2 遍拿第二冠!
       if (this.stars < 3) {
         this.stars = 3;
-        this.tier = 'crowns';
         milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(false);
         triggerMilestoneHaptic();
-        this.renderer.spawnMilestoneBanner(
-          '★★★ 三星通关 · 三冠开启!',
-          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
-          false,
-          now
-        );
       }
 
       this.tier = 'crowns';
-      this.tierProgress = clamp((u - 1) / 3, 0, 1);
-
-      const earnedCrowns = Math.min(2, newLoopCount - 1);
-      if (earnedCrowns > this.crowns) {
-        this.crowns = earnedCrowns;
-        this.lastAnnouncedLoop = newLoopCount;
-        milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(true);
-        triggerMilestoneHaptic();
-
-        if (earnedCrowns === 1) {
-          this.renderer.spawnMilestoneBanner(
-            '♛ 一冠达成!',
-            `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
-            true,
-            now
-          );
-        } else {
-          this.renderer.spawnMilestoneBanner(
-            '♛♛ 二冠达成!',
-            `${liveTempo.multiplier.toFixed(2)}× · 冲向三冠`,
-            true,
-            now
-          );
+      if (loopFrac < 1 / 3) {
+        // 0 -> 1♛ occupies [0 .. 1/3] of the top crown bar
+        this.tierProgress = loopFrac;
+      } else {
+        // 1♛ -> 2♛ occupies [1/3 .. 2/3] of the top crown bar
+        this.tierProgress = 1 / 3 + ((loopFrac - 1 / 3) / (2 / 3)) * (1 / 3);
+        if (this.crowns < 1) {
+          this.crowns = 1;
+          milestoneTriggered = true;
+          triggerMilestoneHaptic();
         }
       }
+    } else if (u < 3) {
+      // 第 3 遍 (2 -> 3♛): 整遍冲第三冠，进度条填充 [2/3 .. 1.0]
+      if (this.stars < 3) {
+        this.stars = 3;
+      }
+      if (this.crowns < 2) {
+        this.crowns = 2;
+        this.lastAnnouncedLoop = newLoopCount;
+        milestoneTriggered = true;
+        triggerMilestoneHaptic();
+      }
+
+      this.tier = 'crowns';
+      this.tierProgress = 2 / 3 + loopFrac * (1 / 3);
     } else {
-      // Stage 3: 三星三冠全部达成 -> 正式进入无尽模式! (Pass 5+)
+      // 第 4 遍起 (u >= 3): 达成三星三冠 -> 正式进入 ∞ 无尽模式!
       if (this.stars < 3) {
         this.stars = 3;
       }
@@ -1019,26 +1109,11 @@ export class GameEngine {
         this.crowns = 3;
         this.lastAnnouncedLoop = newLoopCount;
         milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(true);
         triggerMilestoneHaptic();
-        this.renderer.spawnMilestoneBanner(
-          '♛♛♛ 三冠达成 · 进入无尽模式!',
-          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
-          true,
-          now
-        );
-      } else if (newLoopCount >= 5 && newLoopCount > this.lastAnnouncedLoop) {
+      } else if (newLoopCount >= 4 && newLoopCount > this.lastAnnouncedLoop) {
         this.lastAnnouncedLoop = newLoopCount;
         milestoneTriggered = true;
-        pianoEngine.playMilestoneSound(true);
         triggerMilestoneHaptic();
-        const endlessRound = newLoopCount - 3;
-        this.renderer.spawnMilestoneBanner(
-          `∞ 无尽第 ${endlessRound} 轮!`,
-          `${liveTempo.multiplier.toFixed(2)}× · ${liveBps.toFixed(2)} 块/秒`,
-          true,
-          now
-        );
       }
     }
 
@@ -1052,7 +1127,7 @@ export class GameEngine {
     const elapsedScoreBeats = elapsedGridBeats * this.tempoModel.gridUnit;
     const multiplier = Math.min(
       SPEED_TEST_MAX_MULTIPLIER,
-      1.0 + elapsedScoreBeats * SPEED_TEST_MULTIPLIER_PER_SCORE_BEAT
+      this.tempoModel.startMultiplier + elapsedScoreBeats * SPEED_TEST_MULTIPLIER_PER_SCORE_BEAT
     );
 
     const liveTps = this.tempoModel.naturalNotesPerSec * multiplier;
@@ -1061,7 +1136,7 @@ export class GameEngine {
     this.currentEffectiveNotesPerSec = liveTps;
     this.loopCount = Math.max(0, Math.floor(elapsedGridBeats / this.totalBeats));
     this.tier = 'endless';
-    this.tierProgress = clamp((liveTps - 3.0) / 5.0, 0, 1);
+    this.tierProgress = clamp((liveTps - 2.0) / 6.0, 0, 1);
 
     let milestoneTriggered = false;
 
@@ -1082,59 +1157,9 @@ export class GameEngine {
       this.lastAnnouncedSpeedInt = currentSpeedInt;
     }
 
-    if (crossedIntegerSpeed && earnedNewCrown) {
+    if (crossedIntegerSpeed || earnedNewCrown) {
       milestoneTriggered = true;
-      pianoEngine.playMilestoneSound(true);
       triggerMilestoneHaptic();
-      const crownMarks = '♛'.repeat(targetCrowns);
-      const crownLabel =
-        targetCrowns === 1 ? '手速一冠达成!' : targetCrowns === 2 ? '手速二冠达成!' : '手速三冠达成!';
-      this.renderer.spawnMilestoneBanner(
-        `${currentSpeedInt}.0 块/秒!`,
-        `${crownMarks} ${crownLabel}`,
-        true,
-        now
-      );
-    } else if (crossedIntegerSpeed) {
-      milestoneTriggered = true;
-      const isCrownTier = currentSpeedInt >= 6;
-      pianoEngine.playMilestoneSound(isCrownTier);
-      triggerMilestoneHaptic();
-      const speedSubtitle =
-        currentSpeedInt === 4
-          ? '手速升温 · SPEED UP!'
-          : currentSpeedInt === 5
-            ? '疾风指法 · FAST PACE!'
-            : currentSpeedInt === 6
-              ? '闪电连击 · LIGHTNING!'
-              : currentSpeedInt === 7
-                ? '音速突破 · SONIC!'
-                : currentSpeedInt === 8
-                  ? '光速神指 · OVERDRIVE!'
-                  : '极限巅峰 · GODSPEED!';
-      this.renderer.spawnMilestoneBanner(
-        `${currentSpeedInt}.0 块/秒!`,
-        speedSubtitle,
-        isCrownTier,
-        now
-      );
-    } else if (earnedNewCrown) {
-      milestoneTriggered = true;
-      pianoEngine.playMilestoneSound(true);
-      triggerMilestoneHaptic();
-      const crownTitle =
-        targetCrowns === 1
-          ? '♛ 手速一冠!'
-          : targetCrowns === 2
-            ? '♛♛ 手速二冠!'
-            : '♛♛♛ 手速三冠!';
-      const crownSub =
-        targetCrowns === 1
-          ? '突破 5.0 块/秒'
-          : targetCrowns === 2
-            ? '突破 6.2 块/秒'
-            : '突破 7.5 块/秒 · 极限大师';
-      this.renderer.spawnMilestoneBanner(crownTitle, crownSub, true, now);
     }
 
     if (milestoneTriggered) {
@@ -1152,6 +1177,7 @@ export class GameEngine {
   ): void {
     if (this.failState !== null) return;
 
+    originalAudioEngine.stop();
     this.releaseAllHolds(now);
     this.pressedKeys.clear();
     this.combo = 0;

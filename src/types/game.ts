@@ -4,6 +4,8 @@ export type LaneIndex = 0 | 1 | 2 | 3;
 
 export type GameMode = 'normal' | 'speed_test';
 
+export type AudioMode = 'piano' | 'original';
+
 export type PlaylistId = 'pure-music' | 'genshin';
 
 export interface PlaylistDefinition {
@@ -23,8 +25,10 @@ export interface PianoNoteSpec {
   velocity?: number;
   /** Note sustain duration in seconds */
   duration?: number;
-  /** Slight arpeggio roll offset in seconds */
+  /** Static arpeggio roll offset in seconds */
   delay?: number;
+  /** Tempo-locked rhythmic delay in musical beats (scaled live by current song speed) */
+  delayBeats?: number;
 }
 
 /**
@@ -112,6 +116,8 @@ export interface TempoModel {
   naturalGridBps: number;
   /** Average actual tiles tapped per second at 1.00x musical tempo */
   naturalNotesPerSec: number;
+  /** Starting proportional tempo multiplier at beat 0 (default 0.80x for smooth warm-up) */
+  startMultiplier: number;
   /** Tempo multiplier upon completing 3 Stars (Pass 1) */
   threeStarMultiplier: number;
   /** Tempo multiplier upon completing 3 Crowns (Pass 4) */
@@ -137,6 +143,12 @@ export interface SongDefinition {
   baseBeatsPerSecond: number;
   /** Automatically derived rhythm-driven tempo model */
   tempoModel?: TempoModel;
+  /** Built-in original audio track URL (e.g. "./audio/pure-music/1.twinkle-star.mp3") */
+  audioUrl?: string;
+  /** Exact trimmed duration of the original audio track in seconds */
+  audioDurationSec?: number;
+  /** Exact beat-to-second conversion rate for audio-extracted charts (beat = sec * chartBeatsPerSec) */
+  chartBeatsPerSec?: number;
   /** Total beats in one full loop of the song */
   totalBeats: number;
   difficulty: 'easy' | 'medium' | 'hard';
@@ -214,6 +226,10 @@ export interface HudSnapshot {
   shortTilesHit: number;
   /** Long hold tiles completed/engaged */
   longTilesHit: number;
+  /** Active playback audio mode */
+  audioMode?: AudioMode;
+  /** Whether original audio resource is actively playing (vs fallback piano) */
+  usingOriginalAudio?: boolean;
   /** Reason for gameover if phase === 'gameover' */
   failReason?: 'wrong_tile' | 'missed_tile';
 }

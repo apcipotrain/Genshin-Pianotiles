@@ -1,5 +1,6 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  AudioMode,
   GameMode,
   GameResult,
   KeyBindings,
@@ -10,13 +11,16 @@ import type {
 } from './types/game';
 import { PLAYLISTS, SONGS } from './songs';
 import { pianoEngine } from './audio/pianoEngine';
+import { originalAudioEngine } from './audio/originalAudioEngine';
 import { getSkinTheme, type SkinId } from './theme/skins';
 import {
   getSpeedRankLabel,
   loadAllRecords,
+  loadAudioMode,
   loadKeyBindings,
   loadSkinId,
   loadSpeedTestRecord,
+  saveAudioMode,
   saveKeyBindings,
   saveSkinId,
   saveSongResult,
@@ -61,17 +65,34 @@ export const App: React.FC = () => {
     loadKeyBindings()
   );
   const [skinId, setSkinId] = useState<SkinId>(() => loadSkinId());
+  const [audioMode, setAudioMode] = useState<AudioMode>(() => loadAudioMode());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(() => pianoEngine.isMuted());
 
   const activeSkin = useMemo(() => getSkinTheme(skinId), [skinId]);
 
+  useEffect(() => {
+    void originalAudioEngine.init();
+  }, []);
+
+  useEffect(() => {
+    originalAudioEngine.setMuted(muted);
+  }, [muted]);
+
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
       pianoEngine.setMuted(next);
+      originalAudioEngine.setMuted(next);
       return next;
     });
+  }, []);
+
+  const handleChangeAudioMode = useCallback((nextMode: AudioMode) => {
+    pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
+    setAudioMode(nextMode);
+    saveAudioMode(nextMode);
   }, []);
 
   const handleChangeKeyBindings = useCallback((next: KeyBindings) => {
@@ -103,6 +124,7 @@ export const App: React.FC = () => {
 
   const handleStartSong = useCallback((song: SongDefinition, mode: GameMode) => {
     pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
     setSettingsOpen(false);
     setActivePlaylistId(song.playlistId);
     try {
@@ -117,6 +139,7 @@ export const App: React.FC = () => {
 
   const handleSwitchMode = useCallback((nextMode: GameMode) => {
     pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
     setActiveMode(nextMode);
   }, []);
 
@@ -176,6 +199,8 @@ export const App: React.FC = () => {
 
   const handleExitGame = useCallback(() => {
     pianoEngine.stopPreview();
+    originalAudioEngine.stopPreview();
+    originalAudioEngine.stop();
     setScreen('select');
   }, []);
 
@@ -190,6 +215,7 @@ export const App: React.FC = () => {
             song={selectedSong}
             mode={activeMode}
             skin={activeSkin}
+            audioMode={audioMode}
             keyBindings={keyBindings}
             muted={muted}
             onToggleMute={handleToggleMute}
@@ -207,7 +233,9 @@ export const App: React.FC = () => {
             speedTestRecord={speedTestRecord}
             keyBindings={keyBindings}
             activeSkin={activeSkin}
+            audioMode={audioMode}
             muted={muted}
+            keyboardDisabled={settingsOpen}
             onToggleMute={handleToggleMute}
             onOpenSettings={handleOpenSettings}
             onStartSong={handleStartSong}
@@ -218,6 +246,9 @@ export const App: React.FC = () => {
           <SettingsModal
             activeSkinId={skinId}
             onSelectSkin={handleSelectSkin}
+            audioMode={audioMode}
+            onChangeAudioMode={handleChangeAudioMode}
+            songs={SONGS}
             keyBindings={keyBindings}
             onChangeKeyBindings={handleChangeKeyBindings}
             onClose={handleCloseSettings}

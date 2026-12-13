@@ -2,60 +2,63 @@ import type { PianoNoteSpec, RawMusicEvent, TileType } from '../types/game';
 
 /**
  * ============================================================================
- * 曲目节奏切分与无重叠网格算法 (Rhythm Segmentation & Non-Overlapping Grid)
+ * 曲目节奏切分与乐句归并算法 (Musical Phrase-Folding Rhythm Segmentation)
  * ============================================================================
  *
- * 将纯音乐事件流 `RawMusicEvent[]`（仅包含拍点、时值、音高、伴奏与乐句标记）
- * 转换为严格无纵向错位重叠的钢琴块节奏序列：
+ * 以「原曲音乐美感 + 钢琴块 2 均匀修长视觉」为核心准则：
  *
- * 1. 拍点量化与同拍和弦折叠（Onset Quantization & Chord Folding）
- * 2. 基元节奏网格推导（Fundamental Grid Unit Inference）：
- *    自动识别曲目最小主导起音间隔 gridUnit（如 0.5 拍十六分音符 / 1.0 拍八分音符），
- *    并将全曲投影到整数网格槽位 `gridBeat = round(beat / gridUnit)`，
- *    从数学上消除相邻短块 50% 纵向错位重叠的现象。
- * 3. 长块 / 短块 / 双键分类与严格无重叠约束：
- *    对所有非同拍的相邻音块强制满足 `tile[i].gridBeat + tile[i].durationGrid <= tile[i+1].gridBeat`。
+ * 1. 不强行把每一个十六分装饰音/快音符都塞进单独一个方块：
+ *    - 凡是间距小于 1.0 拍的快速经过音、十六分音符跑动或弱起装饰音，
+ *      会自动归并到前一个主拍音块内，并保留精确的相对拍点延迟 `delayBeats`；
+ *    - 玩家点击这一个标准修长黑块时，引擎会按当前实时速率自动顺滑奏出完整的连音/花音，
+ *      100% 保留原曲流畅美感，同时彻底消灭丑陋的「半高小方块」与「50% 错位重叠」！
+ * 2. 统一优雅的视觉比例：
+ *    - 所有短块（`single`）与双键（`double`）高度严格统一为标准 `1.0`；
+ *    - 长块（`hold`）高度为 `2.0 ~ 3.5` 且严格 `<= ioi`；
+ *    - 数学保证任意相邻两块满足 `tile[i].beat + tile[i].durationBeats <= tile[i+1].beat`（0 纵向重叠）。
  */
 
 export interface RhythmSegmentOptions {
   /** Onset quantization resolution in score beats (default: 0.5) */
   gridQuantum?: number;
+  /** Minimum spacing between consecutive physical tiles in beats (default: 1.0) */
+  minTileSpacing?: number;
   /** Minimum musical sustain in score beats to qualify as a long hold tile (default: 1.6) */
   minHoldScoreDuration?: number;
   /** Alias for minHoldScoreDuration */
   minHoldDuration?: number;
-  /** Maximum visual hold length in normalized grid units (default: 4.0) */
+  /** Maximum visual hold length in beats (default: 3.5) */
   maxHoldGridUnits?: number;
-  /** Maximum musical hold duration in score beats (converted to grid units if provided) */
+  /** Alias for maxHoldGridUnits */
   maxHoldDuration?: number;
   /** Whether to emit simultaneous double tiles on emphasized chords (default: true) */
   enableDoubles?: boolean;
-  /** Clean musical breath at the end of each loop in score beats (default: 1.5) */
+  /** Clean musical breath at the end of each loop in beats (default: 0.5) */
   loopTailBeats?: number;
 }
 
 export interface SegmentedRhythmEvent {
-  /** Normalized non-overlapping onset position in grid units (exact integer >= 0) */
+  /** Exact musical onset position of this physical tile in score beats (>= 0) */
   beat: number;
-  /** Original score beat before grid normalization */
+  /** Same as beat */
   rawBeat: number;
-  /** Playable tile visual length in grid units (1.0 for short/double; 2.0..maxHold for hold) */
+  /** Uniform playable tile length: ALWAYS 1.0 for short/double; 2.0..3.5 for hold */
   durationBeats: number;
-  /** Distance to next onset in grid units */
+  /** Distance to next physical tile in score beats (guaranteed >= 1.0) */
   ioi: number;
   /** Classified tile type */
   type: TileType;
-  /** Primary melody pitch & MIDI number */
+  /** Primary anchor melody pitch & MIDI number */
   melodyPitch: string;
   melodyMidi: number;
   /** Secondary harmony pitch for double tiles */
   harmonyPitch?: string;
   harmonyMidi?: number;
-  /** Full note payload for single/hold tiles */
+  /** Full note payload (may include folded sub-beat ornamental notes with `delayBeats`!) */
   notes: PianoNoteSpec[];
   /** Left-hand harmony+accompaniment payload for double tiles */
   doubleLeftNotes?: PianoNoteSpec[];
-  /** Right-hand melody payload for double tiles */
+  /** Right-hand melody (+ any folded ornament) payload for double tiles */
   doubleRightNotes?: PianoNoteSpec[];
   phraseEnd: boolean;
   emphasis: boolean;
@@ -64,15 +67,15 @@ export interface SegmentedRhythmEvent {
 
 export interface RhythmSegmentationResult {
   events: SegmentedRhythmEvent[];
-  /** Inferred fundamental subdivision unit in original score beats (0.5 or 1.0) */
+  /** Unified musical beat scale (1.0 = 1 standard tile height) */
   gridUnit: number;
-  /** Total span in original score beats */
+  /** Total span in score beats */
   totalScoreBeats: number;
-  /** Total span in normalized grid units (including clean loop breath) */
+  /** Total span in playable beats */
   totalGridBeats: number;
   /** Number of detected musical phrases */
   phraseCount: number;
-  /** Average unique onsets per original score beat */
+  /** Average physical tile onsets per score beat */
   notesPerScoreBeat: number;
 }
 
@@ -130,8 +133,15 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
-function buildNoteSpec(pitch: string, velocity: number, durationSec: number): PianoNoteSpec {
-  return { pitch, velocity, duration: durationSec };
+function buildNoteSpec(
+  pitch: string,
+  velocity: number,
+  durationSec: number,
+  delayBeats?: number
+): PianoNoteSpec {
+  return delayBeats && delayBeats > 0
+    ? { pitch, velocity, duration: durationSec, delayBeats }
+    : { pitch, velocity, duration: durationSec };
 }
 
 interface NormalizedOnset {
@@ -146,6 +156,16 @@ interface NormalizedOnset {
   phraseEnd: boolean;
   emphasis: boolean;
   section?: string;
+}
+
+interface FoldedTileCluster {
+  anchor: NormalizedOnset;
+  /** Sub-beat ornamental/passing events folded into this physical tile with `delayBeats > 0` */
+  foldedOrnaments: Array<{
+    offsetBeats: number;
+    onset: NormalizedOnset;
+  }>;
+  effectiveDuration: number;
 }
 
 /**
@@ -233,40 +253,58 @@ function normalizeAndFoldOnsets(
 }
 
 /**
- * Step 2: Infer the fundamental grid unit so rapid subdivisions become exact 1-row steps
- * with ZERO vertical overlap across tiles.
+ * Step 2: Musical Phrase Folding —
+ * Never force sub-beat rapid 16th/ornamental notes (< minTileSpacing) into ugly half-height squares!
+ * Fold sub-beat notes cleanly into their preceding anchor tile with exact `delayBeats` so every
+ * physical tile stays a sleek uniform 1.0 rectangle while the full musical phrase sings gracefully.
  */
-function inferFundamentalGridUnit(onsets: NormalizedOnset[], gridQuantum: number): number {
-  let minPositiveIoi = Infinity;
-  for (let i = 0; i < onsets.length - 1; i++) {
-    const diff = onsets[i + 1].rawBeat - onsets[i].rawBeat;
-    if (diff > 1e-4 && diff < minPositiveIoi) {
-      minPositiveIoi = diff;
+function foldRapidSubBeatsIntoPhrases(
+  onsets: NormalizedOnset[],
+  minTileSpacing: number
+): FoldedTileCluster[] {
+  const clusters: FoldedTileCluster[] = [];
+
+  for (let i = 0; i < onsets.length; i++) {
+    const cur = onsets[i];
+    const lastCluster = clusters[clusters.length - 1];
+
+    if (lastCluster && cur.rawBeat - lastCluster.anchor.rawBeat < minTileSpacing - 1e-4) {
+      // Fold this rapid sub-beat note into the preceding physical tile as a timed ornament!
+      const offsetBeats = Math.max(0.125, cur.rawBeat - lastCluster.anchor.rawBeat);
+      lastCluster.foldedOrnaments.push({ offsetBeats, onset: cur });
+      lastCluster.effectiveDuration = Math.max(
+        lastCluster.effectiveDuration,
+        offsetBeats + cur.rawDuration
+      );
+      if (cur.phraseEnd) {
+        lastCluster.anchor.phraseEnd = true;
+      }
+    } else {
+      clusters.push({
+        anchor: cur,
+        foldedOrnaments: [],
+        effectiveDuration: cur.rawDuration,
+      });
     }
   }
 
-  if (!Number.isFinite(minPositiveIoi)) {
-    return 1.0;
-  }
-
-  // If the piece contains 0.5-beat subdivisions (16th-note runs / pickups), use 0.5 as 1 grid row;
-  // otherwise use 1.0 beat as 1 grid row.
-  if (minPositiveIoi <= 0.75) {
-    return Math.max(0.25, snapToStep(minPositiveIoi, gridQuantum));
-  }
-  return 1.0;
+  return clusters;
 }
 
 /**
- * Full Rhythm Segmentation Pipeline:
- * RawMusicEvent[] -> Non-overlapping grid-aligned SegmentedRhythmEvent[]
+ * Full Musical Phrase-Folding Rhythm Segmentation Pipeline:
+ * - Uniform 1.0 height for ALL short/double tiles (no stubby 0.5 squares!)
+ * - Expressive 2.0..3.5 height for long hold tiles (strictly <= ioi!)
+ * - Rapid 16th-note runs & ornaments gracefully folded with live tempo-locked `delayBeats`!
  */
 export function segmentMusicRhythm(
   rawEvents: readonly RawMusicEvent[],
   options: RhythmSegmentOptions = {}
 ): RhythmSegmentationResult {
   const gridQuantum = options.gridQuantum ?? 0.5;
+  const minTileSpacing = Math.max(1.0, options.minTileSpacing ?? 1.0);
   const minHoldScoreDuration = options.minHoldScoreDuration ?? options.minHoldDuration ?? 1.6;
+  const maxHoldDuration = options.maxHoldDuration ?? options.maxHoldGridUnits ?? 3.5;
   const enableDoubles = options.enableDoubles ?? true;
 
   if (rawEvents.length === 0) {
@@ -281,53 +319,42 @@ export function segmentMusicRhythm(
   }
 
   const onsets = normalizeAndFoldOnsets(rawEvents, gridQuantum);
-  const gridUnit = inferFundamentalGridUnit(onsets, gridQuantum);
-  const maxHoldGridUnits =
-    options.maxHoldGridUnits ??
-    (options.maxHoldDuration !== undefined
-      ? clamp(options.maxHoldDuration / gridUnit, 2.0, 5.0)
-      : 4.0);
-
-  // Project onto strictly monotonic integer grid rows
-  const gridBeats: number[] = [];
-  for (let i = 0; i < onsets.length; i++) {
-    const projected = Math.round(onsets[i].rawBeat / gridUnit);
-    if (i > 0 && projected <= gridBeats[i - 1]) {
-      gridBeats.push(gridBeats[i - 1] + 1);
-    } else {
-      gridBeats.push(projected);
-    }
-  }
+  const clusters = foldRapidSubBeatsIntoPhrases(onsets, minTileSpacing);
 
   const segmented: SegmentedRhythmEvent[] = [];
   let phraseCount = 1;
   let prevWasDouble = false;
 
-  for (let i = 0; i < onsets.length; i++) {
-    const cur = onsets[i];
-    const next = onsets[i + 1];
-    const gridBeat = gridBeats[i];
+  for (let i = 0; i < clusters.length; i++) {
+    const cluster = clusters[i];
+    const cur = cluster.anchor;
+    const nextCluster = clusters[i + 1];
 
-    const rawIoi = next
-      ? Math.max(gridUnit, next.rawBeat - cur.rawBeat)
-      : Math.max(cur.rawDuration, 2.0);
-    const prevRawIoi = i > 0 ? Math.max(gridUnit, cur.rawBeat - onsets[i - 1].rawBeat) : 99;
+    const ioi = nextCluster
+      ? Math.max(minTileSpacing, nextCluster.anchor.rawBeat - cur.rawBeat)
+      : Math.max(cluster.effectiveDuration, 1.5);
+    const prevIoi =
+      i > 0 ? Math.max(minTileSpacing, cur.rawBeat - clusters[i - 1].anchor.rawBeat) : 99;
 
-    const gridIoi = next
-      ? Math.max(1, gridBeats[i + 1] - gridBeat)
-      : Math.max(2, Math.round(cur.rawDuration / gridUnit));
-
-    const sectionChanged = Boolean(next && cur.section && next.section && cur.section !== next.section);
-    const isPhraseBoundary = cur.phraseEnd || rawIoi >= 2.0 || sectionChanged;
-    if (isPhraseBoundary && next) {
+    const sectionChanged = Boolean(
+      nextCluster &&
+        cur.section &&
+        nextCluster.anchor.section &&
+        cur.section !== nextCluster.anchor.section
+    );
+    const isPhraseBoundary = cur.phraseEnd || ioi >= 2.0 || sectionChanged;
+    if (isPhraseBoundary && nextCluster) {
       phraseCount++;
     }
 
     // ---- Automatic Classification: Hold (长块) vs Double (双键) vs Single (短块) ----
+    // Hold only when this tile is genuinely sustained (no rapid ornaments turning it into a run)
+    const isCleanSustain = cluster.foldedOrnaments.length === 0;
     const qualifiesForHold =
-      gridIoi >= 2 &&
-      ((cur.rawDuration >= minHoldScoreDuration && rawIoi >= 1.5) ||
-        (cur.phraseEnd && cur.rawDuration >= 1.45 && rawIoi >= 1.45));
+      isCleanSustain &&
+      ioi >= 2.0 &&
+      ((cur.rawDuration >= minHoldScoreDuration && ioi >= 2.0) ||
+        (cur.phraseEnd && cur.rawDuration >= 1.5 && ioi >= 2.0));
 
     const qualifiesForDouble =
       enableDoubles &&
@@ -336,42 +363,65 @@ export function segmentMusicRhythm(
       Boolean(cur.harmonyPitch) &&
       cur.emphasis &&
       !prevWasDouble &&
-      rawIoi >= 0.75 &&
-      prevRawIoi >= 0.75;
+      ioi >= 1.0 &&
+      prevIoi >= 1.0;
 
     let type: TileType = 'single';
-    let durationGrid = 1.0;
+    let durationBeats = 1.0; // Strictly uniform 1.0 for ALL short & double tiles!
 
     if (qualifiesForHold) {
       type = 'hold';
-      // Guarantee strict zero vertical overlap: durationGrid <= gridIoi!
-      const desiredGridDur = cur.rawDuration / gridUnit;
-      const maxAllowedWithoutOverlap = Math.min(maxHoldGridUnits, gridIoi);
-      const clamped = clamp(Math.min(desiredGridDur, maxAllowedWithoutOverlap), 2.0, maxAllowedWithoutOverlap);
-      // Snap cleanly to 0.5 grid steps while never exceeding gridIoi
-      durationGrid = Math.min(gridIoi, Math.max(2.0, Math.floor(clamped * 2) / 2));
+      const rawHold = Math.min(cur.rawDuration, ioi, maxHoldDuration);
+      durationBeats = Math.min(ioi, Math.max(2.0, Math.floor(rawHold * 2) / 2));
     } else if (qualifiesForDouble) {
       type = 'double';
-      durationGrid = 1.0; // guaranteed <= gridIoi since gridIoi >= 1
+      durationBeats = 1.0;
     } else {
       type = 'single';
-      durationGrid = 1.0; // guaranteed <= gridIoi since gridIoi >= 1
+      durationBeats = 1.0;
     }
 
     prevWasDouble = type === 'double';
 
-    // Build musical audio payloads
+    // Build musical audio payloads (anchor melody + harmony + accompaniment + folded sub-beat notes)
     const melodyDurSec =
       type === 'hold'
-        ? clamp(cur.rawDuration * 0.85, 1.5, 3.2)
-        : clamp(cur.rawDuration * 0.72 + 0.55, 0.9, 2.2);
+        ? clamp(cur.rawDuration * 0.82, 1.4, 2.8)
+        : clamp(cur.rawDuration * 0.68 + 0.48, 0.78, 1.85);
 
     const melodyNote = buildNoteSpec(cur.melodyPitch, cur.velocity, melodyDurSec);
+    const foldedNotes: PianoNoteSpec[] = [];
+
+    for (const orn of cluster.foldedOrnaments) {
+      const ornDur = clamp(orn.onset.rawDuration * 0.68 + 0.42, 0.65, 1.5);
+      foldedNotes.push(
+        buildNoteSpec(orn.onset.melodyPitch, orn.onset.velocity * 0.94, ornDur, orn.offsetBeats)
+      );
+      if (orn.onset.harmonyPitch) {
+        foldedNotes.push(
+          buildNoteSpec(
+            orn.onset.harmonyPitch,
+            orn.onset.velocity * 0.72,
+            ornDur,
+            orn.offsetBeats
+          )
+        );
+      }
+      for (const acc of orn.onset.accompaniment) {
+        foldedNotes.push({
+          ...acc,
+          velocity: Math.min(acc.velocity ?? 0.52, orn.onset.velocity * 0.62),
+          delayBeats: (acc.delayBeats ?? 0) + orn.offsetBeats,
+        });
+      }
+    }
+
     const allNotes: PianoNoteSpec[] = [melodyNote];
     if (cur.harmonyPitch) {
       allNotes.push(buildNoteSpec(cur.harmonyPitch, cur.velocity * 0.84, melodyDurSec));
     }
     allNotes.push(...cur.accompaniment);
+    allNotes.push(...foldedNotes);
 
     let doubleLeftNotes: PianoNoteSpec[] | undefined;
     let doubleRightNotes: PianoNoteSpec[] | undefined;
@@ -380,14 +430,14 @@ export function segmentMusicRhythm(
         buildNoteSpec(cur.harmonyPitch, cur.velocity * 0.88, melodyDurSec),
         ...cur.accompaniment,
       ];
-      doubleRightNotes = [melodyNote];
+      doubleRightNotes = [melodyNote, ...foldedNotes];
     }
 
     segmented.push({
-      beat: gridBeat,
+      beat: cur.rawBeat,
       rawBeat: cur.rawBeat,
-      durationBeats: durationGrid,
-      ioi: gridIoi,
+      durationBeats,
+      ioi,
       type,
       melodyPitch: cur.melodyPitch,
       melodyMidi: cur.melodyMidi,
@@ -403,20 +453,17 @@ export function segmentMusicRhythm(
   }
 
   const lastSeg = segmented[segmented.length - 1];
-  const lastRaw = onsets[onsets.length - 1];
-  const tailScoreBreath = options.loopTailBeats ?? 1.5;
-  const tailGridBreath = Math.max(2, Math.round(tailScoreBreath / gridUnit));
-
-  const totalScoreBeats = lastRaw.rawBeat + Math.max(1.0, lastRaw.rawDuration) + tailScoreBreath;
-  const totalGridBeats = lastSeg.beat + lastSeg.durationBeats + tailGridBreath;
+  // Tight 0.5-beat seamless loop seam (minimum 1.0 total beat spacing after last tile)
+  const tailBreath = Math.min(options.loopTailBeats ?? 0.5, 0.5);
+  const totalBeats = lastSeg.beat + lastSeg.durationBeats + tailBreath;
   const notesPerScoreBeat =
-    totalScoreBeats > 0 ? Math.round((onsets.length / totalScoreBeats) * 1000) / 1000 : 1;
+    totalBeats > 0 ? Math.round((clusters.length / totalBeats) * 1000) / 1000 : 1;
 
   return {
     events: segmented,
-    gridUnit,
-    totalScoreBeats,
-    totalGridBeats,
+    gridUnit: 1.0,
+    totalScoreBeats: totalBeats,
+    totalGridBeats: totalBeats,
     phraseCount,
     notesPerScoreBeat,
   };

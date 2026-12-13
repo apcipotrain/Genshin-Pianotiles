@@ -4,18 +4,20 @@ export const PLAYLISTS: PlaylistDefinition[] = [
   {
     id: 'pure-music',
     name: '纯音乐',
-    subtitle: '世界经典轻音乐 · 15 关精选',
-    badge: 'CLASSIC',
-    description: '15 关递进手速编排，收录《月光》《致爱丽丝》《你的心河》《卡农》《梦中的婚礼》《土耳其进行曲》等传世钢琴名曲',
+    subtitle: '世界经典轻音乐 · 18 关原声精选',
+    badge: 'CLASSIC 18',
+    description:
+      '收录《小星星》《钢琴块之歌》《青石巷》《欢乐颂》《你的心河》《卡农》《橘色温度》《风居住的街道》《Snowdreams》等 18 关真实原声与算法双模式曲目',
     sourceUrl: 'https://www.bilibili.com/video/BV19cQPBfE6R/',
-    sourceLabel: 'B站 200首纯音乐合集',
+    sourceLabel: 'B站 纯音乐合集',
   },
   {
     id: 'genshin',
     name: '原神',
     subtitle: '提瓦特七国钢琴巡礼 · 15 关',
-    badge: 'GENSHIN',
-    description: '15 关提瓦特旅途巡礼，从《原神主题曲》《轻策之夜》《皎洁的笑颜》一路奏响至《须弥》《枫丹圆舞曲》',
+    badge: 'GENSHIN 15',
+    description:
+      '纵览蒙德、龙脊雪山、璃月、稻妻、须弥、枫丹、纳塔 15 首代表钢琴曲，由轻柔起步进阶至华丽华尔兹',
     sourceUrl: 'https://www.bilibili.com/video/BV1uHCmBdEhh/',
     sourceLabel: 'B站 原神七国钢琴盘点',
   },

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Home, Pause, Play, RotateCcw, Volume2, VolumeX, Zap } from 'lucide-react';
 import type {
+  AudioMode,
   GameMode,
   GameResult,
   HudSnapshot,
@@ -18,6 +19,7 @@ interface GameScreenProps {
   song: SongDefinition;
   mode: GameMode;
   skin: SkinTheme;
+  audioMode: AudioMode;
   keyBindings: KeyBindings;
   muted: boolean;
   onToggleMute: () => void;
@@ -34,7 +36,7 @@ const SPEED_MILESTONES = [
   { slot: 3, threshold: 8.0, label: '8.0' },
 ] as const;
 
-function createInitialHud(mode: GameMode): HudSnapshot {
+function createInitialHud(mode: GameMode, audioMode: AudioMode): HudSnapshot {
   return {
     mode,
     phase: 'ready',
@@ -53,6 +55,8 @@ function createInitialHud(mode: GameMode): HudSnapshot {
     tilesHit: 0,
     shortTilesHit: 0,
     longTilesHit: 0,
+    audioMode,
+    usingOriginalAudio: false,
   };
 }
 
@@ -101,6 +105,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   song,
   mode,
   skin,
+  audioMode,
   keyBindings,
   muted,
   onToggleMute,
@@ -114,8 +119,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const pressedLanesRef = useRef<Set<LaneIndex>>(new Set());
   const onGameCompleteRef = useRef(onGameComplete);
   onGameCompleteRef.current = onGameComplete;
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
+  const onToggleMuteRef = useRef(onToggleMute);
+  onToggleMuteRef.current = onToggleMute;
 
-  const [hud, setHud] = useState<HudSnapshot>(() => createInitialHud(mode));
+  const [hud, setHud] = useState<HudSnapshot>(() => createInitialHud(mode, audioMode));
   const [gameResult, setGameResult] = useState<GameResult | null>(null);
 
   const hudPhaseRef = useRef(hud.phase);
@@ -139,7 +148,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (!canvas || !container) return;
 
     setGameResult(null);
-    setHud(createInitialHud(mode));
+    setHud(createInitialHud(mode, audioMode));
 
     const engine = new GameEngine(
       canvas,
@@ -174,7 +183,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         },
       },
       mode,
-      skin
+      skin,
+      audioMode
     );
 
     engineRef.current = engine;
@@ -210,9 +220,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       engine.destroy();
       engineRef.current = null;
     };
-  }, [song, mode, skin]);
+  }, [song, mode, skin, audioMode]);
 
-  // Dynamic keyboard bindings + Escape/Space pause toggle
+  // Dynamic keyboard bindings + phase-aware desktop shortcuts
   useEffect(() => {
     const releaseAllLanes = () => {
       const engine = engineRef.current;
@@ -225,13 +235,53 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
       const engine = engineRef.current;
       if (!engine) return;
 
+      const phase = hudPhaseRef.current;
+      if (phase === 'gameover') return;
+
+      // Pause overlay modal shortcuts take priority over lane bindings
+      if (phase === 'paused') {
+        if (e.repeat) return;
+
+        if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
+          e.preventDefault();
+          pianoEngine.unlock();
+          pianoEngine.playUiClick();
+          engine.resume();
+          return;
+        }
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          pianoEngine.unlock();
+          pianoEngine.playUiClick();
+          setGameResult(null);
+          pressedLanesRef.current.clear();
+          engine.restart();
+          return;
+        }
+        if (e.code === 'Backspace' || e.code === 'KeyQ') {
+          e.preventDefault();
+          pianoEngine.playUiClick();
+          onExitRef.current();
+          return;
+        }
+        if (e.code === 'KeyM') {
+          e.preventDefault();
+          pianoEngine.unlock();
+          onToggleMuteRef.current();
+          return;
+        }
+        return;
+      }
+
+      // Configured 4-lane gameplay keys take priority while ready / playing
       const lane = keyToLaneMap.get(e.code);
       if (lane !== undefined) {
         if (e.repeat || pressedLanesRef.current.has(lane)) return;
-        if (hudPhaseRef.current === 'paused' || hudPhaseRef.current === 'gameover') return;
 
         e.preventDefault();
         pianoEngine.unlock();
@@ -240,14 +290,34 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         return;
       }
 
-      if (e.code === 'Escape' || e.code === 'Space') {
-        if (hudPhaseRef.current === 'playing') {
+      if (e.repeat) return;
+
+      if (phase === 'ready') {
+        if (e.code === 'Escape' || e.code === 'Backspace') {
+          e.preventDefault();
+          pianoEngine.playUiClick();
+          onExitRef.current();
+          return;
+        }
+        if (e.code === 'KeyM') {
+          e.preventDefault();
+          pianoEngine.unlock();
+          onToggleMuteRef.current();
+          return;
+        }
+      } else if (phase === 'playing') {
+        if (e.code === 'Escape' || e.code === 'Space') {
           e.preventDefault();
           releaseAllLanes();
+          pianoEngine.playUiClick();
           engine.pause();
-        } else if (hudPhaseRef.current === 'paused') {
+          return;
+        }
+        if (e.code === 'KeyM') {
           e.preventDefault();
-          engine.resume();
+          pianoEngine.unlock();
+          onToggleMuteRef.current();
+          return;
         }
       }
     };
@@ -356,7 +426,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const isAccelerated = isEndlessTier || isCrownTier || hud.loopCount >= 1 || hud.speedMultiplier > 1.05;
   const showLiveSpeedPill = hud.phase === 'playing' && hud.tilesPerSecond > 0.05;
   const speedGaugePercent = computeSpeedGaugePercent(hud.tilesPerSecond);
-  const endlessRound = Math.max(1, hud.loopCount - 3);
+  const endlessRound = Math.max(1, hud.loopCount - 2);
 
   return (
     <div ref={containerRef} className="game-screen">
@@ -465,7 +535,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             className="hud-btn"
             onClick={hud.phase === 'ready' ? handleExit : handlePauseToggle}
             aria-label={hud.phase === 'ready' ? '返回选曲' : '暂停游戏'}
-            title={hud.phase === 'ready' ? '返回选曲' : '暂停'}
+            title={hud.phase === 'ready' ? '返回选曲 (Esc)' : '暂停 (Space / Esc)'}
           >
             {hud.phase === 'ready' ? <Home size={18} /> : <Pause size={18} />}
           </button>
@@ -518,7 +588,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             className="hud-btn"
             onClick={handleMuteClick}
             aria-label={muted ? '开启声音' : '静音'}
-            title={muted ? '开启声音' : '静音'}
+            title={muted ? '开启声音 (M)' : '静音 (M)'}
           >
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
@@ -530,6 +600,20 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         className={`ready-overlay ${hud.phase !== 'ready' ? 'ready-overlay--hidden' : ''}`}
         aria-hidden={hud.phase !== 'ready'}
       >
+        {audioMode === 'original' && (
+          <div
+            className={`ready-audio-pill ${
+              hud.usingOriginalAudio
+                ? 'ready-audio-pill--ready'
+                : 'ready-audio-pill--fallback'
+            }`}
+          >
+            {hud.usingOriginalAudio
+              ? '🎵 原曲音频已就绪'
+              : '未导入原曲 · 当前使用钢琴音色（可在设置导入）'}
+          </div>
+        )}
+
         <div
           className={`ready-tip-banner ${isSpeedTest ? 'ready-tip-banner--speed' : ''}`}
         >
@@ -579,14 +663,20 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               >
                 <Play size={17} fill="currentColor" />
                 <span>继续演奏</span>
+                <span className="kbd-hint-group">
+                  <kbd className="kbd-hint">Space</kbd>
+                  <kbd className="kbd-hint">Esc</kbd>
+                </span>
               </button>
               <button type="button" className="pt-btn pt-btn--secondary" onClick={handleRestart}>
                 <RotateCcw size={17} />
                 <span>重新开始</span>
+                <kbd className="kbd-hint">R</kbd>
               </button>
               <button type="button" className="pt-btn pt-btn--ghost" onClick={handleExit}>
                 <Home size={17} />
                 <span>返回选曲</span>
+                <kbd className="kbd-hint">Q</kbd>
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Home, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import type { GameMode, GameResult, SongDefinition } from '../types/game';
 import { pianoEngine } from '../audio/pianoEngine';
@@ -122,6 +122,69 @@ export const ResultModal: React.FC<ResultModalProps> = ({
 }) => {
   const isSpeedTest = result.mode === 'speed_test';
   const showCrownTier = result.stars >= 3 || result.crowns > 0;
+  const mountedAtRef = useRef<number>(performance.now());
+  const actionsRef = useRef({
+    onReplay,
+    onBackToSelect,
+    onSwitchMode,
+    isSpeedTest,
+  });
+  actionsRef.current = {
+    onReplay,
+    onBackToSelect,
+    onSwitchMode,
+    isSpeedTest,
+  };
+
+  useEffect(() => {
+    mountedAtRef.current = performance.now();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const {
+        onReplay: replay,
+        onBackToSelect: back,
+        onSwitchMode: switchMode,
+        isSpeedTest: speedMode,
+      } = actionsRef.current;
+
+      if (e.code === 'Escape' || e.code === 'Backspace') {
+        e.preventDefault();
+        e.stopPropagation();
+        pianoEngine.playUiClick();
+        back();
+        return;
+      }
+
+      // Guard against accidental immediate replay from keys still held/tapped at gameover
+      if (performance.now() - mountedAtRef.current < 240) {
+        return;
+      }
+
+      if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
+        e.preventDefault();
+        e.stopPropagation();
+        pianoEngine.unlock();
+        pianoEngine.playUiClick();
+        replay();
+        return;
+      }
+
+      if (e.code === 'KeyT' && !speedMode && switchMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        pianoEngine.unlock();
+        pianoEngine.playUiClick();
+        switchMode('speed_test');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, []);
   const failText =
     result.failReason === 'wrong_tile'
       ? '点到了白块'
@@ -219,6 +282,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
             >
               <Home size={17} />
               <span>返回选曲</span>
+              <kbd className="kbd-hint">Esc</kbd>
             </button>
             <button
               type="button"
@@ -227,6 +291,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
             >
               <RotateCcw size={17} />
               <span>再测一次</span>
+              <kbd className="kbd-hint">Enter</kbd>
             </button>
           </div>
         </div>
@@ -380,6 +445,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
           >
             <Home size={17} />
             <span>返回选曲</span>
+            <kbd className="kbd-hint">Esc</kbd>
           </button>
           <button
             type="button"
@@ -388,6 +454,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
           >
             <RotateCcw size={17} />
             <span>再来一局</span>
+            <kbd className="kbd-hint">Enter</kbd>
           </button>
         </div>
 
@@ -399,6 +466,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
           >
             <Zap size={13} fill="currentColor" />
             <span>去测手速</span>
+            <kbd className="kbd-hint">T</kbd>
           </button>
         )}
       </div>
