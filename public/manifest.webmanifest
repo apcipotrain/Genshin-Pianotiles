@@ -1,0 +1,18 @@
+{
+  "name": "钢琴块 2 · Piano Tiles",
+  "short_name": "钢琴块 2",
+  "description": "经典钢琴块2体验 — 指尖流淌的钢琴旋律",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#2684d4",
+  "theme_color": "#2d9cdb",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
