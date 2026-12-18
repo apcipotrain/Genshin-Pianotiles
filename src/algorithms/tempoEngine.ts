@@ -35,7 +35,7 @@ function round3(value: number): number {
 
 /**
  * Automatically derive a song's proportional TempoModel purely from its BPM and segmented rhythm,
- * or locked 1:1 to `exactChartBps` when extracted from a real trimmed MP3 recording.
+ * or locked 1:1 to `exactChartBps` for an audio recording.
  */
 export function deriveTempoModel(
   bpm: number,

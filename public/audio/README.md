@@ -1,10 +1,9 @@
 # 音频资源目录 (`public/audio/`)
 
 ## 纯音乐歌单原声资源 (`public/audio/pure-music/`)
-全部 18 首原曲音频已通过 [process_audio_and_extract.py](../../scripts/process_audio_and_extract.py)（v2.2）完成首尾静音缓冲精准裁切、192 kbps 标准化编码与起音差分/Viterbi 主旋律提取，并按关卡顺序统一以 `1.` ~ `18.` 英文命名：
+18 关的 MP3 按关卡编号命名。转谱脚本使用本机的 Basic Pitch 模型和波形分析生成带起音时间、力度和时长的多声部谱面。
 
-> 提示：如需替换任意 MP3 并重新生成算法模式谱面，可执行：
-> `python scripts/process_audio_and_extract.py --extract-only`
+替换 MP3 后请先按[项目说明](../../README.md)准备依赖，再在仓库根目录执行 `python scripts/process_audio_and_extract.py --extract-only`。
 
 | 关卡 | 文件名 | 对应曲目 |
 | :---: | :--- | :--- |
@@ -29,4 +28,4 @@
 
 ## 自定义替换或为原神歌单添加原声
 - 可在游戏内 **底部「设置」→「音频模式」→「原曲音频」** 中直接导入本地 `.mp3 / .wav / .ogg / .m4a` 文件或绑定直链（IndexedDB 离线持久化保存）；
-- 或直接将 `<songId>.mp3` 放入 `public/audio/` 目录（例如 `public/audio/moonlike-smile.mp3`）即可自动识别。
+- 没有内置音源的曲目可将 `<songId>.mp3` 放入 `public/audio/`（例如 `public/audio/moonlike-smile.mp3`）。也支持同名 WAV，优先读取 MP3。

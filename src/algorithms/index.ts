@@ -13,6 +13,7 @@ import {
   type RhythmSegmentationResult,
 } from './rhythmSegmenter';
 import { allocateChartLanes, DynamicLaneAllocator } from './laneAllocator';
+import { segmentRecording, type RecordedAttack } from './recordingSegmenter';
 import { tuneChartHarmonies, type HarmonicTuningStats } from './harmonicTuner';
 import { deriveTempoModel, evaluateTempoAtProgress, type LiveTempoState } from './tempoEngine';
 
@@ -54,8 +55,26 @@ export function generatePianoTilesChart(
   options: RhythmSegmentOptions & { bpm?: number } = {}
 ): GeneratedChartOutput {
   const seg = segmentMusicRhythm(rawEvents, options);
+  return assembleChart(seg, rawEvents.length, true, options.bpm);
+}
+
+export function generateRecordedChart(
+  attacks: RecordedAttack[],
+  bps: number,
+  durationSec: number
+): GeneratedChartOutput {
+  // Recorded chords are already voiced. Do not transpose or delete their inner parts.
+  return assembleChart(segmentRecording(attacks, bps, durationSec), attacks.length, false);
+}
+
+function assembleChart(
+  seg: RhythmSegmentationResult,
+  totalRawEvents: number,
+  tuneHarmonies: boolean,
+  bpm?: number
+): GeneratedChartOutput {
   const { tiles: rawTiles, laneProfiles } = allocateChartLanes(seg.events);
-  const { tiles } = tuneChartHarmonies(rawTiles);
+  const tiles = tuneHarmonies ? tuneChartHarmonies(rawTiles).tiles : rawTiles;
 
   let shortTileCount = 0;
   let longTileCount = 0;
@@ -68,7 +87,7 @@ export function generatePianoTilesChart(
   }
 
   const rhythmReport: RhythmSegmentationReport = {
-    totalRawEvents: rawEvents.length,
+    totalRawEvents,
     totalTiles: tiles.length,
     shortTileCount,
     longTileCount,
@@ -83,7 +102,7 @@ export function generatePianoTilesChart(
   };
 
   const tempoModel =
-    options.bpm !== undefined ? deriveTempoModel(options.bpm, rhythmReport) : undefined;
+    bpm !== undefined ? deriveTempoModel(bpm, rhythmReport) : undefined;
 
   return {
     tiles,

@@ -216,6 +216,8 @@ export class GameEngine {
     this.phase = 'paused';
     if (this.usingOriginalAudio) {
       originalAudioEngine.pause();
+    } else {
+      pianoEngine.stopNotes();
     }
     this.releaseAllHolds(performance.now());
     this.pressedKeys.clear();
@@ -237,6 +239,7 @@ export class GameEngine {
 
   public restart(): void {
     if (this.destroyed) return;
+    pianoEngine.stopNotes();
     originalAudioEngine.stop();
     this.resetRunState();
     if (this.audioMode === 'original' && !this.usingOriginalAudio) {
@@ -248,6 +251,7 @@ export class GameEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    pianoEngine.stopNotes();
     originalAudioEngine.stop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -423,7 +427,8 @@ export class GameEngine {
   }
 
   private resetRunState(): void {
-    const startMult = this.tempoModel.startMultiplier;
+    const startMult = this.mode === 'normal' && this.chartBeatsPerSec
+      ? 1 : this.tempoModel.startMultiplier;
     const startEffectiveTps = this.tempoModel.naturalNotesPerSec * startMult;
 
     this.phase = 'ready';
@@ -515,7 +520,7 @@ export class GameEngine {
       this.currentBeat += dtBeats;
 
       // Soft audio-clock phase-lock for real audio-extracted charts so falling tiles
-      // stay millisecond-locked to the real MP3 audio across tempo ramps & loops!
+      // follow the audio clock across tempo ramps and loops.
       if (this.usingOriginalAudio && this.chartBeatsPerSec && this.chartBeatsPerSec > 0) {
         const audioSec = originalAudioEngine.getCurrentTime();
         if (audioSec !== null && audioSec > 0.08) {
@@ -746,9 +751,10 @@ export class GameEngine {
       this.speedMultiplier = 1.0;
       this.currentGridBps = this.tempoModel.naturalGridBps;
       this.currentEffectiveNotesPerSec = this.tempoModel.naturalNotesPerSec;
+      // Seek just before the detected attack to preserve the first transient.
       const startOffsetSec =
         this.chartBeatsPerSec && this.chartBeatsPerSec > 0
-          ? this.initialBeat / this.chartBeatsPerSec
+          ? Math.max(0, this.initialBeat / this.chartBeatsPerSec - 0.035)
           : 0;
       originalAudioEngine.startPlayback(1.0, startOffsetSec);
     }
@@ -1024,9 +1030,8 @@ export class GameEngine {
 
     this.loopCount = newLoopCount;
 
-    // Original MP3 audio mode uses stepped per-pass playback rates starting at exact 1.00x
-    // so Pass 1 has ZERO browser time-stretching pitch warble!
-    if (this.usingOriginalAudio) {
+    // Recorded scores share one tempo in both audio modes, including piano fallback.
+    if (this.usingOriginalAudio || this.chartBeatsPerSec) {
       const targetMult =
         newLoopCount === 0
           ? 1.0
@@ -1178,6 +1183,7 @@ export class GameEngine {
     if (this.failState !== null) return;
 
     originalAudioEngine.stop();
+    pianoEngine.stopNotes();
     this.releaseAllHolds(now);
     this.pressedKeys.clear();
     this.combo = 0;

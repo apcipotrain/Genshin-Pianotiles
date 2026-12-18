@@ -547,17 +547,17 @@ export class OriginalAudioEngine {
       return { src: defaultAudioUrl, objectUrl: null };
     }
 
-    // 3. Fallback to static drop-in file `./audio/${songId}.mp3`
-    const staticUrl = await this.probeStaticAudio(songId);
-    if (staticUrl) {
-      return { src: staticUrl, objectUrl: null };
+    // 3. User-supplied static recordings.
+    for (const extension of ['mp3', 'wav']) {
+      const staticUrl = await this.probeStaticAudio(songId, extension);
+      if (staticUrl) return { src: staticUrl, objectUrl: null };
     }
 
     return null;
   }
 
-  private async probeStaticAudio(songId: string): Promise<string | null> {
-    const staticUrl = `./audio/${encodeURIComponent(songId)}.mp3`;
+  private async probeStaticAudio(songId: string, extension: string): Promise<string | null> {
+    const staticUrl = `./audio/${encodeURIComponent(songId)}.${extension}`;
     const cached = this.staticProbeCache.get(songId);
     if (cached === true) {
       return staticUrl;
@@ -587,7 +587,7 @@ export class OriginalAudioEngine {
       this.staticTracks[songId] = {
         songId,
         source: 'static',
-        label: `${songId}.mp3`,
+        label: `${songId}.${extension}`,
         updatedAt: Date.now(),
       };
       return staticUrl;

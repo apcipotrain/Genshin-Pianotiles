@@ -17,6 +17,10 @@ npm-debug.log*
 # Python cache
 __pycache__/
 *.pyc
+.audio-tools/
+outputs/original-mp3/
+outputs/converted-wav/
+outputs/orange-temperature/
 
 # Editor & OS files
 .vscode/*

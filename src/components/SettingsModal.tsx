@@ -476,7 +476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             ? `自定义绑定：${selectedTrackInfo.label}`
                             : builtInUrl
                               ? `已内置原声：${builtInUrl.split('/').pop()}`
-                              : `未绑定（将自动读取 public/audio/${selectedSongId || '<id>'}.mp3 或回退钢琴）`}
+                              : `未绑定（优先读取 public/audio/${selectedSongId || '<id>'}.mp3，其次为 WAV，无音源时使用钢琴）`}
                         </span>
                       </div>
 

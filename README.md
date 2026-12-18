@@ -2,7 +2,7 @@
 
 一款参考 **钢琴块 2（Piano Tiles 2）** 极简页面结构与手感体验打造的 **Web 网页端 + App 移动端（Capacitor 原生封装 / PWA）** 跨端钢琴节奏游戏。
 
-内置 **独立算法模块 `src/algorithms/`**（乐句归并无重叠网格、四轨随机化无碰撞分配、声学和声净音、等比例动态速率与三遍星冠节奏引擎）、**v2.2 音频起音与主旋律 DSP 提取管线（`scripts/process_audio_and_extract.py`）**、**双音频引擎（原曲原声直放 / 离线大钢琴合成）**、**5 套自选柔系皮肤（默认蓝粉柔梦）**、**严格防跨点判定**、**PC 全键盘操作** 与 **无尽模式手速测试**，收录 **「纯音乐（18 关真实音源）」** 与 **「原神七国（15 关）」** 双歌单共计 **33 关完整可玩曲目**。
+内置 **独立算法模块 `src/algorithms/`**（乐句归并无重叠网格、四轨随机化无碰撞分配、声学和声净音、等比例动态速率与三遍星冠节奏引擎）、**离线复音转谱与节奏选点（`scripts/process_audio_and_extract.py`）**、**双音频引擎（原曲原声直放 / 离线大钢琴合成）**、**5 套自选柔系皮肤（默认蓝粉柔梦）**、**严格防跨点判定**、**PC 全键盘操作** 与 **无尽模式手速测试**，收录 **「纯音乐（18 关真实音源）」** 与 **「原神七国（15 关）」** 双歌单共计 **33 关完整可玩曲目**。
 
 ---
 
@@ -12,8 +12,8 @@
   - 默认 **蓝粉柔梦（晴空浅蓝 × 樱花粉）** 柔系水彩配色，内置 **橙绿物语 / 香芋薄荷 / 蜜桃奶霜 / 柔蓝晴空** 共 5 套皮肤。
   - 纯白极简曲目卡片（左侧关卡徽章在达成 **3★ 或皇冠** 时自动标金 + 曲名/作者 + 星冠进度 + 试听/开始）+ 底部极简三栏导航（`音乐` / `挑战` / `设置`）。
 - **🎵 双音频模式（原曲音频直放 / 算法钢琴合成）**
-  - **原曲音频模式（默认）**：[originalAudioEngine.ts](src/audio/originalAudioEngine.ts) + [audioStorage.ts](src/utils/audioStorage.ts) 直接播放 [public/audio/pure-music/](public/audio/pure-music/) 中 18 首经首尾静音裁切、192 kbps 标准化编码的真实原曲 MP3。第 1 遍严格锁定 **`1.00×` 原速**（彻底消除浏览器逐帧变速引起的 WSOLA 变调/发飘），仅在循环换圈边界阶梯提速（`1.00× → 1.12× → 1.24× → +0.10×/圈`）；同时支持在「设置」中导入本地音频（IndexedDB 持久化）或绑定直链，无原曲曲目自动平滑回退钢琴合成。
-  - **算法模式（钢琴合成）**：通过 [process_audio_and_extract.py](scripts/process_audio_and_extract.py) v2.2 从真实 MP3 提取主旋律/和声/节奏谱面，交由 [pianoEngine.ts](src/audio/pianoEngine.ts)（A4=440Hz 纯音乐会音准、智能延音踏板换弦、大厅混响）100% 离线实时演奏。
+  - **原曲音频模式（默认）**：[originalAudioEngine.ts](src/audio/originalAudioEngine.ts) + [audioStorage.ts](src/utils/audioStorage.ts) 直接播放 [public/audio/pure-music/](public/audio/pure-music/) 中 18 首 192 kbps MP3。第 1 遍严格锁定 **`1.00×` 原速**（彻底消除浏览器逐帧变速引起的 WSOLA 变调/发飘），仅在循环换圈边界阶梯提速（`1.00× → 1.12× → 1.24× → +0.10×/圈`）；同时支持在「设置」中导入本地音频（IndexedDB 持久化）或绑定直链，无原曲曲目自动平滑回退钢琴合成。
+  - **算法模式（钢琴合成）**：通过 [process_audio_and_extract.py](scripts/process_audio_and_extract.py) 从 MP3 提取带有时长和力度的多声部谱面，交由 [pianoEngine.ts](src/audio/pianoEngine.ts)（A4=440Hz 纯音乐会音准、智能延音踏板换弦、大厅混响）100% 离线实时演奏。
 - **🌟 还原钢琴块 2 三遍星冠机制 + ∞ 无尽手速测试**
   - **第 1 遍（0–3★）** → **第 2 遍（0–2♛，第 1 冠点与第 1 星点完全一致）** → **第 3 遍（2–3♛）** → **第 4 遍起无缝进入 ∞ 无尽模式** 持续提速。
   - 拿星/拿冠时仅在顶部进度条播放光效动画，**谱面全程连续不断档**。
@@ -32,41 +32,30 @@
 ```text
 真实 MP3 音源 (public/audio/pure-music/1.*.mp3 .. 18.*.mp3)
    │
-   ▼  [Stage 0] scripts/process_audio_and_extract.py (DSP v2.2)
-   │  FFmpeg 首尾静音缓冲精准裁切 → 起音差分频谱(Onset-Delta) → 钢琴高频亮度补偿
-   │  → 次谐波/二次泛音双抑制 → 全局 Viterbi 旋律追踪 → 局部自适应响度底噪
+   ▼  scripts/process_audio_and_extract.py + scripts/transcription.py
+   │  Basic Pitch 识别复音 → 原始波形校准起音 → 频谱复核 → 记录音高、时间、力度与时长
    │
-   ▼  [Stage 1] src/algorithms/rhythmSegmenter.ts
-   │  曲目节奏切分与乐句归并（等高 1.0 短块/双键 + 装饰音 delayBeats 归并 + 零重叠不变量）
+   ▼  src/algorithms/recordingSegmenter.ts
+   │  从完整谱面选择玩家击打的拍点，把其余音符带时间差地归入前一块
    │
-   ▼  [Stage 2] src/algorithms/laneAllocator.ts
-   │  四轨随机化无碰撞分配（相邻异轨 + 长块锁轨 + 1+3/2+4 双键对称配对 + 每局动态随机）
+   ▼  src/algorithms/laneAllocator.ts
+   │  四轨分配、长块锁轨、双键配对
    │
-   ▼  [Stage 3] src/algorithms/harmonicTuner.ts
-   │  声学音准校正与和声净音（逐 delayBeats 切片消摩擦 + 低音开放排列 + 声部平衡）
-   │
-   ▼  [Stage 4] src/algorithms/tempoEngine.ts
-   │  基于曲目节奏的动态速率推导（3 遍星冠里程碑 + 原声模式阶梯原速 / 算法模式等比例提速）
-   │
-   ▼  [Runtime] src/engine/GameEngine.ts
-      严格顺序防跨点判定（earliestBeat 校验）+ 音频时钟锁相 + 60/120fps Canvas 渲染
+   ▼  src/engine/GameEngine.ts
+      原声随音频时钟播放，合成模式随击打播放。普通模式下录音谱首遍均为 1.00×
 ```
 
-### 0. 音频裁切与 v2.2 高精度主旋律提取管线 — [`scripts/process_audio_and_extract.py`](scripts/process_audio_and_extract.py)
+### 0. 录音转谱和落块
 
-1. **首尾静音缓冲裁切（`detect_trim_bounds` + `trim_audio_ffmpeg`）**：按短时 RMS 包络定位真实起音与自然余韵尾音，用 FFmpeg 裁去首尾冗余空白并加上 12ms 防爆音淡入与 120ms 淡出，统一输出 44.1 kHz / 192 kbps MP3。
-2. **起音差分频谱（`compute_onset_delta_spectrum`）**：计算 $\Delta S = \max(0,\; S_{\text{after}} - 0.82 \cdot S_{\text{before}})$，有效剥离钢琴延音踏板残留的旧和弦，让当下新敲击的旋律音凸显出来。
-3. **钢琴高频感知补偿 + 次谐波/二次泛音双抑制（`score_pitch_candidates`）**：
-   - 限定右手主旋律音域 `C4–E6`（MIDI 60–88），避免左手低音和弦（`G3–B3`）抢占主旋律；
-   - 引入 `f^0.58` 亮度倾斜补偿，抵消原声钢琴低音弦物理振幅偏大的 $1/f$ 衰减；
-   - 同时加入 **次谐波惩罚**（抑制低八度假峰）与 **二次泛音守卫**（防止如 `B5` 泛音压过真实基音 `B4`）。
-4. **全局 Viterbi 动态规划旋律追踪（`viterbi_decode_melody`）**：在全曲所有起音点上全局求解平滑且八度一致的主旋律路径，实测 18 首纯音乐平均跨八度异常跳变率从 v1 的 **`9.6%`** 降至 **`0.12%`**（13 首达到 `0.0%`）。
-5. **局部自适应响度底噪门限**：替代全局百分位硬阈值，完整保留抒情弱奏前奏（消除《River Flows In You》前奏弱段 5.5 秒断层）。
+- [transcription.py](scripts/transcription.py) 用 22,050 Hz 单声道波形和 256 采样点的帧间隔推理。相邻窗口保留中间 128 帧，按样本位置拼接，避免长曲累积偏移。结合起音概率、持续发声和起音前后的基频增量筛除弱泛音与踏板残响。
+- 每次起音存为 `[毫秒时间, [MIDI 音高, 力度百分比, 时长毫秒], ...]`。第一个音为选定的主要声部。保留同拍的其他声部，遇到同音连击时截短前一个音。
+- [recordingSegmenter.ts](src/algorithms/recordingSegmenter.ts) 用动态规划选择间距足够的强拍，优先保留乐句开头。快速经过音用 `delayBeats` 记录相对拍点，延音用 `durationBeats` 记录。双键只拆分起始和弦，后续连奏只触发一次。
+- 录音谱直接使用提取的声部，手写谱继续经过下述乐句归并和和声处理。钢琴合成只重奏提取到的音符，原录音中的弦乐、打击乐和环境声不会完整保留。
 
 ### 1. 曲目节奏切分与乐句归并算法 — [`src/algorithms/rhythmSegmenter.ts`](src/algorithms/rhythmSegmenter.ts)
 
 - **以原曲美感为主，不强行一音塞一块**：
-  1. **拍点量化与同拍和弦折叠**：支持乐谱 `0.5` 拍量化与真实音频 `0.01` 高精度拍点，自动整合主旋律、次和声与伴奏。
+  1. **拍点量化与同拍和弦折叠**：支持手写乐谱 `0.5` 拍量化，自动整合主旋律、次和声与伴奏。
   2. **快速装饰音 / 十六分乐句归并**：间距小于 `1.0` 拍的快速经过音不强行压成半高小方块，而是自动归并到前一个主拍音块并记录相对延迟 `delayBeats`，点下单个修长黑块即可顺滑连奏。
   3. **零重叠与统一视觉比例不变量**：所有短块与双键恒保持标准 `1.0` 高度，长块严格 `<= ioi`，全曲满足 $\text{beat}_i + \text{durationBeats}_i \le \text{beat}_{i+1}$。
 
@@ -86,12 +75,12 @@
 
 设连续循环进度 $u = \text{elapsedGridBeats} / \text{totalGridBeats}$：
 
-| 阶段 | 循环进度 $u$ | 里程碑点 | 原曲音频模式倍速 | 钢琴合成模式倍速 |
+| 阶段 | 循环进度 $u$ | 里程碑点 | 原声与录音转谱倍速 | 手写钢琴谱倍速 |
 | :--- | :---: | :--- | :---: | :---: |
 | **第 1 遍（0–3★）** | $0 \le u \le 1$ | 1★(`1/3`), 2★(`2/3`), 3★(`1.0`) | 锁定纯正 **`1.00×`**（零变调抖动） | `0.80×` 起步等比例渐进至 `1.03×` |
 | **第 2 遍（0–2♛）** | $1 < u \le 2$ | 1♛(`1 + 1/3`, 与 1★ 同点), 2♛(`2.0`) | 换圈阶梯提速至 **`1.12×`** | 等比例平滑爬升 |
 | **第 3 遍（2–3♛）** | $2 < u \le 3$ | 3♛(`3.0` 三冠满贯) | 换圈阶梯提速至 **`1.24×`** | 等比例爬升至 `1.44× ~ 1.56×` |
-| **第 4 遍+（∞ 无尽）** | $u > 3$ | 持续提速挑战极限 | 每圈阶梯 **`+0.10×`**（上限 `2.20×`） | 每圈等比例 **`+0.12×`**（上限 `2.50×`） |
+| **第 4 遍+（∞ 无尽）** | $u > 3$ | 持续提速挑战极限 | 每圈阶梯 **`+0.10×`**（上限 `2.00×`） | 每圈等比例 **`+0.12×`**（上限 `2.50×`） |
 
 ### 5. 严格防跨点顺序判定 — [`src/engine/GameEngine.ts`](src/engine/GameEngine.ts)
 
@@ -103,26 +92,28 @@
 
 ### 歌单 1：纯音乐（第 1 关 ~ 第 18 关 · 内置真实原曲 MP3 + 算法谱面）
 
+> 18 首内置原声使用 MP3，共约 87 MB。第 15 关已按替换后的录音独立转谱。表中的谱面块数按玩家击打次数计算，同拍双键计两块。
+
 | 关卡 | 曲目 | 作曲 / 艺人 | 时长 | BPM | 谱面块数 | 内置音源文件 |
 | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
-| 第 1 关 | 小星星（Twinkle Twinkle Little Star） | 英国民谣 | 63.6s | 98 | 125 | `1.twinkle-star.mp3` |
-| 第 2 关 | 钢琴块之歌（Piano Tiles Theme） | 经典主题曲 | 76.3s | 108 | 131 | `2.piano-tiles-song.mp3` |
-| 第 3 关 | 青石巷（Bluestone Alley） | 魏琮霏 | 107.0s | 70 | 177 | `3.qingshixiang.mp3` |
-| 第 4 关 | Always With Me（永远同在 · 千与千寻） | 木村弓 | 230.8s | 115 | 430 | `4.always-with-me.mp3` |
-| 第 5 关 | Carrying You（天空之城） | 久石让 | 220.5s | 105 | 448 | `5.carrying-you.mp3` |
-| 第 6 关 | 欢乐颂（Ode to Joy） | Beethoven · 贝多芬 | 180.9s | 92 | 340 | `6.ode-to-joy.mp3` |
-| 第 7 关 | River Flows In You（你的心河） | Yiruma · 李闰珉 | 193.1s | 136 | 410 | `7.river-flows-in-you.mp3` |
-| 第 8 关 | Kiss The Rain（雨的印记） | Yiruma · 李闰珉 | 252.1s | 133 | 524 | `8.kiss-the-rain.mp3` |
-| 第 9 关 | Canon in D（D大调卡农） | Pachelbel · 帕赫贝尔 | 324.3s | 136 | 680 | `9.canon-in-d.mp3` |
-| 第 10 关 | Ballade pour Adeline（水边的阿狄丽娜） | Richard Clayderman | 158.9s | 75 | 297 | `10.ballade-pour-adeline.mp3` |
-| 第 11 关 | Für Elise（致爱丽丝） | Beethoven · 贝多芬 | 250.8s | 91 | 500 | `11.fur-elise.mp3` |
-| 第 12 关 | Summer（菊次郎的夏天） | 久石让 | 153.1s | 91 | 315 | `12.summer.mp3` |
-| 第 13 关 | Mariage d'Amour（梦中的婚礼） | Richard Clayderman | 174.9s | 76 | 309 | `13.mariage-damour.mp3` |
-| 第 14 关 | Flower Dance（花之舞） | DJ Okawari | 262.0s | 99 | 505 | `14.flower-dance.mp3` |
-| 第 15 关 | Turkish March（土耳其进行曲） | Mozart · 莫扎特 | 262.0s | 99 | 505 | `15.turkish-march.mp3` |
-| 第 16 关 | 橘色温度（Orange Temperature） | 治愈纯音乐 | 208.3s | 62 | 321 | `16.orange-temperature.mp3` |
-| 第 17 关 | 风居住的街道（The Street Where Wind Lives） | 矶村由纪子 | 280.7s | 74 | 466 | `17.street-where-wind-lives.mp3` |
-| 第 18 关 | Snowdreams（雪之梦） | Bandari · 班得瑞 | 288.8s | 69 | 400 | `18.snowdreams.mp3` |
+| 第 1 关 | 小星星（Twinkle Twinkle Little Star） | 英国民谣 | 63.6s | 99 | 102 | `1.twinkle-star.mp3` |
+| 第 2 关 | 钢琴块之歌（Piano Tiles Theme） | 经典主题曲 | 76.3s | 108 | 136 | `2.piano-tiles-song.mp3` |
+| 第 3 关 | 青石巷（Bluestone Alley） | 魏琮霏 | 107.0s | 70 | 181 | `3.qingshixiang.mp3` |
+| 第 4 关 | Always With Me（永远同在 · 千与千寻） | 木村弓 | 230.8s | 115 | 453 | `4.always-with-me.mp3` |
+| 第 5 关 | Carrying You（天空之城） | 久石让 | 220.5s | 105 | 352 | `5.carrying-you.mp3` |
+| 第 6 关 | 欢乐颂（Ode to Joy） | Beethoven · 贝多芬 | 180.9s | 92 | 319 | `6.ode-to-joy.mp3` |
+| 第 7 关 | River Flows In You（你的心河） | Yiruma · 李闰珉 | 193.1s | 92 | 358 | `7.river-flows-in-you.mp3` |
+| 第 8 关 | Kiss The Rain（雨的印记） | Yiruma · 李闰珉 | 252.1s | 133 | 544 | `8.kiss-the-rain.mp3` |
+| 第 9 关 | Canon in D（D大调卡农） | Pachelbel · 帕赫贝尔 | 324.3s | 136 | 661 | `9.canon-in-d.mp3` |
+| 第 10 关 | Ballade pour Adeline（水边的阿狄丽娜） | Richard Clayderman | 158.9s | 99 | 355 | `10.ballade-pour-adeline.mp3` |
+| 第 11 关 | Für Elise（致爱丽丝） | Beethoven · 贝多芬 | 250.8s | 91 | 626 | `11.fur-elise.mp3` |
+| 第 12 关 | Summer（菊次郎的夏天） | 久石让 | 153.1s | 91 | 416 | `12.summer.mp3` |
+| 第 13 关 | Mariage d'Amour（梦中的婚礼） | Richard Clayderman | 174.9s | 76 | 410 | `13.mariage-damour.mp3` |
+| 第 14 关 | Flower Dance（花之舞） | DJ Okawari | 262.0s | 99 | 795 | `14.flower-dance.mp3` |
+| 第 15 关 | Turkish March（土耳其进行曲） | Mozart · 莫扎特 | 190.1s | 85 | 438 | `15.turkish-march.mp3` |
+| 第 16 关 | 橘色温度（Orange Temperature） | 治愈纯音乐 | 208.3s | 94 | 562 | `16.orange-temperature.mp3` |
+| 第 17 关 | 风居住的街道（The Street Where Wind Lives） | 矶村由纪子 | 280.7s | 74 | 589 | `17.street-where-wind-lives.mp3` |
+| 第 18 关 | Snowdreams（雪之梦） | Bandari · 班得瑞 | 288.8s | 69 | 577 | `18.snowdreams.mp3` |
 
 ### 歌单 2：原神 · 提瓦特七国钢琴巡礼（第 1 关 ~ 第 15 关）
 
@@ -164,11 +155,19 @@ npm run preview
 ```
 
 ### 重新运行音频谱面提取管线（可选）
-如需替换 `public/audio/pure-music/` 中的 MP3 或微调 DSP 提取参数（需安装 Python 3.10+、`numpy`、`scipy` 与 `ffmpeg`）：
+仓库已包含生成的谱面，直接运行游戏和 `npm test` 都无需下载转谱模型。仅重新生成时需要 Python 3.10+ 和可通过命令行调用的 FFmpeg。下面的命令在仓库根目录运行，建议使用虚拟环境。
+
 ```bash
-# 直接基于已裁切的 18 首 MP3 重新提取谱面并生成 src/songs/extractedPureMusicData.ts
+python -m pip install numpy scipy onnxruntime
+# 只读取 Spotify Basic Pitch 0.4.0 安装包中的 ONNX 权重，脚本会核对 SHA-256
+python -m pip download --only-binary=:all: --no-deps basic-pitch==0.4.0 -d .audio-tools
+# 读取 public/audio/pure-music/ 中的 MP3，更新 src/songs/extractedPureMusicData.ts
 python scripts/process_audio_and_extract.py --extract-only
+python -m unittest discover -s scripts
+npm test
 ```
+
+模型文件只保存在本机的 `.audio-tools/` 中。省略 `--extract-only` 会从 `gedan/` 读取原文件（同名 WAV 优先，其次 MP3），裁切首尾后覆盖对应 MP3。游戏内绑定的其他音频只替换播放来源，谱面仍对应生成时使用的版本。
 
 ### 打包为移动端 App（Capacitor / PWA）
 ```bash
@@ -196,9 +195,11 @@ npm run cap:android   # 或 npm run cap:ios
 │   ├── sw.js                          # 离线缓存 Service Worker
 │   └── icons/icon.svg                 # 应用图标
 ├── scripts/
-│   └── process_audio_and_extract.py   # v2.2 音频首尾裁切 + 起音差分/Viterbi 主旋律提取管线
+│   ├── process_audio_and_extract.py   # 音频裁切与谱面生成
+│   └── transcription.py               # 复音识别、起音校准与频谱复核
 ├── src/
 │   ├── algorithms/                    # 🧠 独立核心算法目录
+│   │   ├── recordingSegmenter.ts      # 录音谱选点与定时连奏
 │   │   ├── rhythmSegmenter.ts         # 曲目节奏切分、乐句归并与无重叠网格算法
 │   │   ├── laneAllocator.ts           # 四轨随机化无碰撞分配（含 1+3 / 2+4 双键规则）
 │   │   ├── harmonicTuner.ts           # 声学音准校正与逐切片和声净音算法
@@ -212,7 +213,7 @@ npm run cap:android   # 或 npm run cap:ios
 │   │   └── PianoTilesRenderer.ts      # 钢琴块2 Canvas 渲染器（长短块/粒子/皮肤联动）
 │   ├── songs/
 │   │   ├── playlists.ts               # 纯音乐(18关) & 原神(15关)双歌单元数据
-│   │   ├── extractedPureMusicData.ts  # 18 首真实音源 DSP v2.2 自动提取谱面数据
+│   │   ├── extractedPureMusicData.ts  # 18 关录音的复音转谱数据
 │   │   ├── pureMusicPlaylist.ts       # 纯音乐 18 关组装器（挂载 audioUrl + 谱面管线）
 │   │   ├── genshinSongs.ts            # 原神七国歌单（第 1 批）
 │   │   ├── genshinWave2.ts            # 原神七国歌单（第 2 批，合计 15 关）

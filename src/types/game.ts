@@ -25,6 +25,8 @@ export interface PianoNoteSpec {
   velocity?: number;
   /** Note sustain duration in seconds */
   duration?: number;
+  /** Measured note length for recorded scores, following the live tempo. */
+  durationBeats?: number;
   /** Static arpeggio roll offset in seconds */
   delay?: number;
   /** Tempo-locked rhythmic delay in musical beats (scaled live by current song speed) */
